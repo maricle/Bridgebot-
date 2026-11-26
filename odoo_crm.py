@@ -445,6 +445,25 @@ async def registrar_nota_orden(order_id: int, mensaje: str) -> bool:
         return False
 
 
+async def _leer_telefonos_partner(client, uid, partner_id: int) -> list[dict]:
+    """Lee phone (y mobile si existe) de un res.partner. Odoo 19 eliminó el
+    campo mobile — pedirlo tira "Invalid field 'mobile'", así que se reintenta
+    solo con phone."""
+    dominio = [[["id", "=", partner_id]]]
+    try:
+        return await _execute_kw(
+            client, uid, "res.partner", "search_read",
+            dominio, {"fields": ["phone", "mobile"], "limit": 1},
+        )
+    except Exception as e:
+        if "mobile" not in str(e):
+            raise
+        return await _execute_kw(
+            client, uid, "res.partner", "search_read",
+            dominio, {"fields": ["phone"], "limit": 1},
+        )
+
+
 async def obtener_telefono_partner(partner_id: int) -> str:
     """Busca el teléfono (phone o mobile) de un res.partner por RPC directo a Odoo.
 
@@ -452,11 +471,7 @@ async def obtener_telefono_partner(partner_id: int) -> str:
     partner tampoco está (o está desactualizado) en la sync local."""
     try:
         async with _sesion() as (client, uid):
-            partners = await _execute_kw(
-                client, uid, "res.partner", "search_read",
-                [[["id", "=", partner_id]]],
-                {"fields": ["phone", "mobile"], "limit": 1},
-            )
+            partners = await _leer_telefonos_partner(client, uid, partner_id)
         if not partners:
             return ""
         telefono = partners[0].get("phone") or partners[0].get("mobile") or ""
@@ -644,11 +659,7 @@ async def validar_usuario(email: str, telefono: str) -> dict | None:
             partner_id = partner_ref[0] if isinstance(partner_ref, (list, tuple)) and partner_ref else None
             if not partner_id:
                 return None
-            partners = await _execute_kw(
-                client, uid, "res.partner", "search_read",
-                [[["id", "=", partner_id]]],
-                {"fields": ["phone", "mobile"], "limit": 1},
-            )
+            partners = await _leer_telefonos_partner(client, uid, partner_id)
             if not partners:
                 return None
             sufijo = sufijo_telefono(telefono)

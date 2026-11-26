@@ -12,7 +12,7 @@ from auth import verificar_api_key
 from config import (WA_MSG_ORDEN_CONFIRMADA, WA_MSG_TRABAJO_LISTO,
                     WA_PLANTILLA_TRABAJO_LISTO_OFICINA, WA_PLANTILLA_TRABAJO_LISTO_TALLER)
 from db import (actualizar_ultima_orden, buscar_cliente_odoo_por_id,
-                guardar_mensaje, obtener_canonical_id)
+                guardar_mensaje, obtener_canonical_id_wa)
 from utils import solo_digitos
 
 log = logging.getLogger(__name__)
@@ -125,7 +125,7 @@ async def _enviar_notificacion_wa(telefono: str, mensaje: str, nro_orden: str,
         ok = await whatsapp.enviar_mensaje(client, telefono, mensaje)
     if not ok:
         raise HTTPException(status_code=502, detail="Error enviando mensaje por WhatsApp")
-    canonical = await obtener_canonical_id(telefono)
+    canonical = await obtener_canonical_id_wa(telefono)
     await guardar_mensaje(canonical, "assistant", f"[Odoo] {mensaje}")
     log.info("Odoo → WA enviado a %s | orden: %s", telefono, nro_orden)
 
@@ -165,7 +165,7 @@ async def _notificar_orden(
         log.error("Error enviando WhatsApp a %s: %s", telefono, e)
 
     if enviado:
-        canonical = await obtener_canonical_id(telefono)
+        canonical = await obtener_canonical_id_wa(telefono)
         await guardar_mensaje(canonical, "assistant", f"[Odoo] {mensaje}")
         log.info("Odoo → WA enviado a %s", telefono)
         if order_id:
@@ -367,7 +367,7 @@ async def enviar_desde_odoo(request: Request):
     if not ok:
         raise HTTPException(status_code=502, detail="Error enviando mensaje por WhatsApp")
 
-    canonical = await obtener_canonical_id(telefono)
+    canonical = await obtener_canonical_id_wa(telefono)
     await guardar_mensaje(canonical, "assistant", f"[Odoo] {mensaje}")
     log.info("Odoo → WA enviado a %s | orden: %s", telefono, nro_orden or "—")
     return {"ok": True, "telefono": telefono}

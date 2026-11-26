@@ -5,7 +5,7 @@ import logging
 import asyncpg
 
 from config import DATABASE_URL
-from utils import sufijo_telefono
+from utils import id_whatsapp, sufijo_telefono
 
 log = logging.getLogger(__name__)
 
@@ -258,24 +258,45 @@ async def actualizar_ultima_orden(user_id: str, order_id: int, nro_orden: str = 
     )
 
 
+async def obtener_canonical_id_wa(telefono: str) -> str:
+    """canonical_id del usuario de WhatsApp para un teléfono que viene de Odoo.
+    Normaliza primero al formato de Meta (ver utils.id_whatsapp) para que la
+    orden notificada quede en el mismo usuario que después le escribe al bot."""
+    return await obtener_canonical_id(id_whatsapp(telefono))
+
+
+async def _fila_ultima_orden(user_id: str) -> dict | None:
+    rows = await _query(
+        "SELECT ultima_orden_id, ultima_orden_nro FROM usuarios WHERE ig_user_id = ?", (user_id,)
+    )
+    if rows and rows[0].get("ultima_orden_id"):
+        return rows[0]
+    # Compatibilidad: antes de normalizar con id_whatsapp(), los webhooks de
+    # Odoo guardaban la orden en un usuario "54XXXXXXXXXX" (sin el 9) distinto
+    # del "549XXXXXXXXXX" que usa Meta. Solo para ids de WhatsApp argentinos.
+    if len(user_id) == 13 and user_id.startswith("549") and user_id.isdigit():
+        rows = await _query(
+            """SELECT ultima_orden_id, ultima_orden_nro FROM usuarios
+               WHERE ig_user_id IN (?, ?) AND ultima_orden_id IS NOT NULL AND ultima_orden_id <> 0""",
+            ("54" + user_id[3:], user_id[3:]),
+        )
+        if rows:
+            return rows[0]
+    return None
+
+
 async def obtener_ultima_orden(user_id: str) -> int:
     """Devuelve el order_id de la última orden notificada a este cliente, o 0 si
     no hay ninguna (o el mensaje llegó antes de cualquier notificación de orden)."""
-    rows = await _query(
-        "SELECT ultima_orden_id FROM usuarios WHERE ig_user_id = ?", (user_id,)
-    )
-    if rows and rows[0].get("ultima_orden_id"):
-        return rows[0]["ultima_orden_id"]
-    return 0
+    fila = await _fila_ultima_orden(user_id)
+    return fila["ultima_orden_id"] if fila else 0
 
 
 async def obtener_ultima_orden_nro(user_id: str) -> str:
     """Devuelve el número legible (ej. "2026-10581") de la última orden
     notificada a este cliente, o "" si no hay ninguna."""
-    rows = await _query(
-        "SELECT ultima_orden_nro FROM usuarios WHERE ig_user_id = ?", (user_id,)
-    )
-    return rows[0]["ultima_orden_nro"] if rows and rows[0].get("ultima_orden_nro") else ""
+    fila = await _fila_ultima_orden(user_id)
+    return (fila.get("ultima_orden_nro") or "") if fila else ""
 
 
 async def buscar_usuario_por_telefono(telefono: str) -> str | None:

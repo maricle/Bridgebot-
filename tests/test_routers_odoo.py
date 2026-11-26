@@ -7,6 +7,7 @@ Usan el mismo patrón FakeRequest + unittest.mock.patch usado toda la sesión en
 scripts de smoke test sueltos (ahora persistido como test real).
 """
 
+import uuid
 from unittest.mock import AsyncMock, patch
 
 import db
@@ -258,3 +259,32 @@ async def test_responder_respeta_canal_explicito_del_body():
     assert resultado == {"ok": True}
     assert mock_ig.called is True
     assert mock_wa.called is False
+
+
+# ─── teléfono de Odoo sin el 9 vs id de Meta con el 9 ─────────────────────────
+# Caso real de producción: Odoo tiene "543704305889" y el cliente escribe desde
+# "5493704305889". La orden notificada tiene que quedar en el mismo usuario que
+# después escribe, para que sus mensajes lleguen al chatter de la orden.
+
+async def test_trabajo_listo_guarda_orden_en_el_id_de_whatsapp_con_9():
+    sufijo = str(uuid.uuid4().int)[:10]
+    payload = {"id": 26853, "partner_id": False, "sale_order_id": 193449}
+    orden_fake = {"id": 193449, "name": "2026-12189", "x_studio_saldo": 1000,
+                  "partner_id": [38935, "Cliente Sin Nueve"]}
+    with patch("odoo_crm.buscar_orden_por_id", new=AsyncMock(return_value=orden_fake)), \
+         patch("odoo_crm.obtener_telefono_partner", new=AsyncMock(return_value="54" + sufijo)), \
+         patch("whatsapp.enviar_plantilla", new=AsyncMock(return_value=True)), \
+         patch("odoo_crm.registrar_nota_orden", new=AsyncMock(return_value=True)):
+        resultado = await webhooks_odoo.webhook_trabajo_listo_oficina(FakeRequest(payload))
+
+    assert resultado["ok"] is True
+    assert await db.obtener_ultima_orden("549" + sufijo) == 193449
+    assert await db.obtener_ultima_orden_nro("549" + sufijo) == "2026-12189"
+
+
+async def test_ultima_orden_guardada_sin_9_se_encuentra_desde_id_con_9():
+    """Filas que quedaron guardadas antes del fix (usuario "54XXXXXXXXXX")."""
+    sufijo = str(uuid.uuid4().int)[:10]
+    await db.actualizar_ultima_orden("54" + sufijo, 777, "2026-00777")
+    assert await db.obtener_ultima_orden("549" + sufijo) == 777
+    assert await db.obtener_ultima_orden_nro("549" + sufijo) == "2026-00777"
