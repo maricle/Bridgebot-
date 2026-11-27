@@ -103,7 +103,8 @@ async def test_consulta_orden_usa_ultima_orden_notificada_como_fallback():
         "telefono": "5493700000000", "documento": "", "sale_order_name": nro,
     }])
 
-    with patch("ai._llamar_claude", new=AsyncMock(return_value="Tu pedido está en producción")) as mock_claude:
+    with patch("ai.PEDIDOS_LOCALES", False), \
+         patch("ai._llamar_claude", new=AsyncMock(return_value="Tu pedido está en producción")) as mock_claude:
         await ai.generar_respuesta(tel, "cómo va mi pedido?", canal="whatsapp")
 
     system = mock_claude.call_args.kwargs["system"]
@@ -121,9 +122,31 @@ async def test_consulta_orden_sin_tareas_pero_con_ultima_orden_menciona_el_numer
     odoo_id = uuid.uuid4().int % 1_000_000
     await db.actualizar_ultima_orden(tel, odoo_id, nro)
 
-    with patch("ai._llamar_claude", new=AsyncMock(return_value="listo")) as mock_claude:
+    with patch("ai.PEDIDOS_LOCALES", False), \
+         patch("ai._llamar_claude", new=AsyncMock(return_value="listo")) as mock_claude:
         await ai.generar_respuesta(tel, "cómo va mi pedido?", canal="whatsapp")
 
     system = mock_claude.call_args.kwargs["system"]
     assert nro in system
     assert "Pedile el número de pedido" not in system
+
+
+# ─── modo pedidos (sin Odoo) ──────────────────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_modo_pedidos_crea_pedido_solo_al_cerrar_la_venta():
+    tel = _telefono()
+    with patch("ai.PEDIDOS_LOCALES", True), \
+         patch("pedidos.intentar_crear_pedido", new=AsyncMock(return_value=1)) as mock_pedido, \
+         patch("ai._intentar_crear_lead", new=AsyncMock()) as mock_lead:
+        with patch("ai._llamar_claude", new=AsyncMock(return_value="¿Qué sabores querés?")):
+            await ai.generar_respuesta(tel, "quiero un kilo", canal="whatsapp")
+        with patch("ai._llamar_claude", new=AsyncMock(return_value="¡Listo, Ana! Ya registré tu consulta.")):
+            await ai.generar_respuesta(tel, "sí, dale", canal="whatsapp")
+        import asyncio
+        await asyncio.sleep(0)
+
+    assert mock_pedido.call_count == 1
+    conversacion = mock_pedido.call_args.args[2]
+    assert conversacion[-1]["content"].endswith("Ya registré tu consulta.")
+    assert mock_lead.called is False

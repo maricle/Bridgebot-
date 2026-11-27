@@ -77,6 +77,22 @@ _CREATE_TABLES = [
         odoo_user_id INTEGER DEFAULT 0,
         validado_en  TIMESTAMPTZ DEFAULT now()
     )""",
+    """CREATE TABLE IF NOT EXISTS pedidos (
+        id              SERIAL PRIMARY KEY,
+        ig_user_id      TEXT NOT NULL,
+        canal           TEXT DEFAULT 'whatsapp',
+        nombre          TEXT DEFAULT '',
+        telefono        TEXT DEFAULT '',
+        items           TEXT DEFAULT '[]',
+        total           DOUBLE PRECISION DEFAULT 0,
+        entrega         TEXT DEFAULT 'retiro',
+        direccion       TEXT DEFAULT '',
+        forma_pago      TEXT DEFAULT '',
+        notas           TEXT DEFAULT '',
+        estado          TEXT DEFAULT 'nuevo',
+        creado_en       TIMESTAMPTZ DEFAULT now(),
+        actualizado_en  TIMESTAMPTZ DEFAULT now()
+    )""",
 ]
 
 _ALTER_COLUMNS = [
@@ -739,3 +755,84 @@ async def obtener_telegram_usuario(chat_id: str) -> dict | None:
         (chat_id,),
     )
     return rows[0] if rows else None
+
+
+# ─── PEDIDOS (gestión de ventas sin Odoo — PEDIDOS_LOCALES) ───────────────────
+
+ESTADOS_PEDIDO = ("nuevo", "confirmado", "listo", "entregado", "cancelado")
+
+
+def _pedido_a_dict(row: dict) -> dict:
+    import json
+    try:
+        row["items"] = json.loads(row.get("items") or "[]")
+    except (TypeError, ValueError):
+        row["items"] = []
+    return row
+
+
+async def crear_pedido(user_id: str, canal: str, nombre: str, telefono: str,
+                       items: list, total: float, entrega: str, direccion: str,
+                       forma_pago: str, notas: str) -> int:
+    import json
+    return await _run(
+        """INSERT INTO pedidos (ig_user_id, canal, nombre, telefono, items, total,
+                                entrega, direccion, forma_pago, notas)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+        (user_id, canal, nombre, telefono, json.dumps(items, ensure_ascii=False),
+         float(total or 0), entrega, direccion, forma_pago, notas),
+    )
+
+
+async def pedido_reciente(user_id: str, minutos: int = 10) -> bool:
+    """True si ya se creó un pedido para este usuario en los últimos `minutos`
+    — evita duplicar el pedido si la extracción se dispara dos veces."""
+    rows = await _query(
+        f"""SELECT id FROM pedidos WHERE ig_user_id = ?
+            AND creado_en > now() - interval '{int(minutos)} minutes'""",
+        (user_id,),
+    )
+    return bool(rows)
+
+
+async def listar_pedidos(estado: str = "", limite: int = 100) -> list[dict]:
+    if estado:
+        rows = await _query(
+            "SELECT * FROM pedidos WHERE estado = ? ORDER BY id DESC LIMIT ?", (estado, limite),
+        )
+    else:
+        rows = await _query("SELECT * FROM pedidos ORDER BY id DESC LIMIT ?", (limite,))
+    return [_pedido_a_dict(r) for r in rows]
+
+
+async def obtener_pedido(pedido_id: int) -> dict | None:
+    rows = await _query("SELECT * FROM pedidos WHERE id = ?", (pedido_id,))
+    return _pedido_a_dict(rows[0]) if rows else None
+
+
+async def pedidos_de_usuario(user_id: str, limite: int = 3) -> list[dict]:
+    rows = await _query(
+        "SELECT * FROM pedidos WHERE ig_user_id = ? ORDER BY id DESC LIMIT ?", (user_id, limite),
+    )
+    return [_pedido_a_dict(r) for r in rows]
+
+
+async def actualizar_estado_pedido(pedido_id: int, estado: str):
+    await _run(
+        "UPDATE pedidos SET estado = ?, actualizado_en = now() WHERE id = ?", (estado, pedido_id),
+    )
+
+
+async def contar_pedidos_por_estado() -> dict[str, int]:
+    rows = await _query("SELECT estado, COUNT(*) AS n FROM pedidos GROUP BY estado")
+    return {r["estado"]: int(r["n"]) for r in rows}
+
+
+async def pedidos_en_periodo(desde, hasta) -> list[dict]:
+    """Pedidos no cancelados creados entre dos fechas (date), para el resumen de ventas."""
+    rows = await _query(
+        """SELECT * FROM pedidos WHERE estado <> 'cancelado'
+           AND DATE(creado_en) BETWEEN ? AND ? ORDER BY id""",
+        (desde, hasta),
+    )
+    return [_pedido_a_dict(r) for r in rows]

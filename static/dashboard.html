@@ -20,6 +20,12 @@
     </a>
     <hr class="sidebar-divider my-0">
 
+    <li class="nav-item" id="navitem-pedidos" style="display:none">
+      <a class="nav-link" href="#" onclick="switchTab('pedidos'); return false;">
+        <i class="fas fa-fw fa-ice-cream"></i><span>Pedidos</span>
+        <span class="badge badge-danger ml-1" id="badge-pedidos-nuevos" style="display:none"></span>
+      </a>
+    </li>
     <li class="nav-item active" id="navitem-analytics">
       <a class="nav-link" href="#" onclick="switchTab('analytics'); return false;">
         <i class="fas fa-fw fa-chart-area"></i><span>Analytics</span>
@@ -133,6 +139,65 @@
                 <div class="card-header py-3"><h6 class="m-0 font-weight-bold text-primary">Productos más consultados</h6></div>
                 <div class="card-body"><canvas id="chartProd"></canvas></div>
               </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ── PEDIDOS ── -->
+        <div class="tab-panel" id="panel-pedidos">
+          <div class="d-flex align-items-center flex-wrap mb-3" style="gap:.6rem">
+            <label class="mb-0">Ventas desde</label>
+            <input type="date" id="pedidos-desde" class="form-control form-control-sm" style="width:auto">
+            <label class="mb-0">hasta</label>
+            <input type="date" id="pedidos-hasta" class="form-control form-control-sm" style="width:auto">
+            <button onclick="cargarResumenPedidos()" class="btn btn-primary btn-sm">Aplicar</button>
+          </div>
+
+          <div class="row">
+            <div class="col-xl-3 col-md-6 mb-4">
+              <div class="card border-left-primary shadow h-100 py-2"><div class="card-body">
+                <div class="text-xs font-weight-bold text-primary text-uppercase mb-1">Pedidos</div>
+                <div class="h5 mb-0 font-weight-bold text-gray-800" id="pv-pedidos">—</div>
+                <div class="text-xs text-muted mt-1" id="pv-entrega">—</div>
+              </div></div>
+            </div>
+            <div class="col-xl-3 col-md-6 mb-4">
+              <div class="card border-left-success shadow h-100 py-2"><div class="card-body">
+                <div class="text-xs font-weight-bold text-success text-uppercase mb-1">Total vendido</div>
+                <div class="h5 mb-0 font-weight-bold text-gray-800" id="pv-total">—</div>
+                <div class="text-xs text-muted mt-1">sin cancelados</div>
+              </div></div>
+            </div>
+            <div class="col-xl-3 col-md-6 mb-4">
+              <div class="card border-left-warning shadow h-100 py-2"><div class="card-body">
+                <div class="text-xs font-weight-bold text-warning text-uppercase mb-1">Ticket promedio</div>
+                <div class="h5 mb-0 font-weight-bold text-gray-800" id="pv-ticket">—</div>
+              </div></div>
+            </div>
+            <div class="col-xl-3 col-md-6 mb-4">
+              <div class="card border-left-info shadow h-100 py-2"><div class="card-body">
+                <div class="text-xs font-weight-bold text-info text-uppercase mb-1">Más vendidos</div>
+                <div class="small text-gray-800" id="pv-top">—</div>
+              </div></div>
+            </div>
+          </div>
+
+          <div class="card shadow mb-4">
+            <div class="card-header py-3 d-flex justify-content-between align-items-center flex-wrap" style="gap:.5rem">
+              <h6 class="m-0 font-weight-bold text-primary">Pedidos</h6>
+              <div class="btn-group btn-group-sm flex-wrap" id="filtro-estado-pedidos">
+                <button class="btn btn-outline-primary active" data-estado="" onclick="setFiltroPedidos('')">Activos</button>
+                <button class="btn btn-outline-primary" data-estado="nuevo" onclick="setFiltroPedidos('nuevo')">Nuevos</button>
+                <button class="btn btn-outline-primary" data-estado="confirmado" onclick="setFiltroPedidos('confirmado')">Confirmados</button>
+                <button class="btn btn-outline-primary" data-estado="listo" onclick="setFiltroPedidos('listo')">Listos / en camino</button>
+                <button class="btn btn-outline-primary" data-estado="entregado" onclick="setFiltroPedidos('entregado')">Entregados</button>
+                <button class="btn btn-outline-primary" data-estado="cancelado" onclick="setFiltroPedidos('cancelado')">Cancelados</button>
+                <button class="btn btn-outline-primary" data-estado="todos" onclick="setFiltroPedidos('todos')">Todos</button>
+              </div>
+            </div>
+            <div class="card-body">
+              <p class="text-muted small" id="estado-pedidos"></p>
+              <div id="lista-pedidos"></div>
             </div>
           </div>
         </div>

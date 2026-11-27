@@ -180,3 +180,11 @@ a { color: var(--accent); }
 .dup-item.dup-primario { font-weight: 700; }
 .dup-tel { font-family: SFMono-Regular, Consolas, monospace; min-width: 130px; }
 .dup-meta { color: #858796; font-size: .78rem; margin-left: auto; }
+
+/* ── PEDIDOS ── */
+.pedido-card { border: 1px solid #e3e6f0; border-radius: .35rem; padding: .8rem 1rem; margin-bottom: .8rem; background: #fff; }
+.pedido-head, .pedido-foot { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .4rem; }
+.pedido-items { margin: .5rem 0; padding-left: 1.2rem; }
+.pedido-meta { display: flex; flex-wrap: wrap; gap: 1rem; color: #5a5c69; margin-bottom: .5rem; }
+.pedido-total { font-size: 1.1rem; font-weight: 700; color: #3a3b45; }
+.pedido-acciones { display: flex; flex-wrap: wrap; gap: .3rem; }

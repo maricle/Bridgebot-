@@ -100,8 +100,43 @@ async def dashboard():
 
 @router.get("/dashboard-config")
 async def dashboard_config():
-    from config import DASHBOARD_COLOR, NOMBRE_NEGOCIO
-    return {"nombre": NOMBRE_NEGOCIO, "color": DASHBOARD_COLOR}
+    from config import DASHBOARD_COLOR, NOMBRE_NEGOCIO, PEDIDOS_LOCALES
+    return {"nombre": NOMBRE_NEGOCIO, "color": DASHBOARD_COLOR, "pedidos": PEDIDOS_LOCALES}
+
+
+# ─── PEDIDOS (gestión de ventas sin Odoo) ─────────────────────────────────────
+
+@router.get("/pedidos")
+async def ver_pedidos(estado: str = "", limite: int = 100):
+    from db import contar_pedidos_por_estado, listar_pedidos
+    return {
+        "pedidos": await listar_pedidos(estado=estado, limite=min(limite, 500)),
+        "por_estado": await contar_pedidos_por_estado(),
+    }
+
+
+@router.get("/pedidos/resumen")
+async def resumen_pedidos(desde: str = "", hasta: str = ""):
+    import datetime
+    import pedidos
+    hoy = datetime.date.today()
+    try:
+        d = datetime.date.fromisoformat(desde) if desde else hoy - datetime.timedelta(days=30)
+        h = datetime.date.fromisoformat(hasta) if hasta else hoy
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Fechas inválidas (formato AAAA-MM-DD)")
+    return await pedidos.resumen_ventas(d, h)
+
+
+@router.post("/pedidos/{pedido_id}/estado")
+async def cambiar_estado_pedido(pedido_id: int, request: Request):
+    await verificar_api_key(request)
+    import pedidos
+    body = await request.json()
+    try:
+        return await pedidos.cambiar_estado(pedido_id, str(body.get("estado") or ""))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 _CONFIG_CLAVES = {

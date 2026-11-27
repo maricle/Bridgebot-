@@ -5,7 +5,7 @@ import re
 
 import httpx
 
-from config import (ANTHROPIC_API_KEY, PALABRAS_PRECIO, area_bloquea_precios,
+from config import (ANTHROPIC_API_KEY, PALABRAS_PRECIO, PEDIDOS_LOCALES, area_bloquea_precios,
                     detectar_areas, get_system_prompt, resolver_destino_odoo)
 from db import (buscar_cliente_odoo_por_telefono, buscar_usuario_por_telefono,
                 cerrar_conversacion, guardar_datos_cliente, guardar_lead,
@@ -240,7 +240,10 @@ async def generar_respuesta(user_id: str, mensaje: str, canal: str = "instagram"
     consulta_orden = _consulta_estado_orden(mensaje)
     system        = get_system_prompt(con_precios=con_precios, canal=canal, areas_detectadas=areas)
 
-    if consulta_orden:
+    if consulta_orden and PEDIDOS_LOCALES:
+        from pedidos import contexto_estado_pedidos
+        system += await contexto_estado_pedidos(canonical_id)
+    elif consulta_orden:
         from db import (buscar_tareas_por_nombre, buscar_tareas_por_nro_orden,
                         buscar_tareas_por_telefono, obtener_ultima_orden_nro)
         tareas = []
@@ -345,11 +348,20 @@ async def generar_respuesta(user_id: str, mensaje: str, canal: str = "instagram"
     await guardar_mensaje(canonical_id, "user", mensaje)
     await guardar_mensaje(canonical_id, "assistant", respuesta)
 
-    asyncio.create_task(_intentar_crear_lead(user_id, canal, messages, canonical_id))
+    _FRASE_CIERRE = "ya registré tu consulta"
+    cierra = _FRASE_CIERRE in respuesta.lower()
+
+    if PEDIDOS_LOCALES:
+        # Sin Odoo: el pedido se registra una sola vez, cuando el bot cierra la venta.
+        if cierra:
+            from pedidos import intentar_crear_pedido
+            conversacion = messages + [{"role": "assistant", "content": respuesta}]
+            asyncio.create_task(intentar_crear_pedido(user_id, canal, conversacion, canonical_id))
+    else:
+        asyncio.create_task(_intentar_crear_lead(user_id, canal, messages, canonical_id))
 
     # Cierra la conversación solo cuando el bot envió el mensaje de confirmación de lead
-    _FRASE_CIERRE = "ya registré tu consulta"
-    if _FRASE_CIERRE in respuesta.lower():
+    if cierra:
         asyncio.create_task(cerrar_conversacion(canonical_id))
         log.info("Conversación cerrada por frase de cierre — canonical=%s", canonical_id)
 

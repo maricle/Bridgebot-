@@ -258,6 +258,26 @@ def get_system_prompt(con_precios: bool = False, canal: str = "instagram",
 
 # ─── ODOO CRM ─────────────────────────────────────────────────────────────────
 ODOO_URL     = os.environ.get("ODOO_URL", "").rstrip("/")
+
+# Gestión de pedidos propia de BridgeBot (sin Odoo): los pedidos confirmados por
+# el cliente se guardan en la tabla `pedidos` y se gestionan desde /dashboard.
+# Por defecto se activa cuando no hay Odoo configurado.
+PEDIDOS_LOCALES = os.environ.get("PEDIDOS_LOCALES", "false" if ODOO_URL else "true").lower() == "true"
+
+# Avisos al cliente cuando la sucursal cambia el estado del pedido desde el panel.
+# Placeholders: {nombre}, {nro}, {total}. Vacío = no se avisa en ese estado.
+MSG_PEDIDO_CONFIRMADO = os.environ.get(
+    "MSG_PEDIDO_CONFIRMADO",
+    "¡Hola {nombre}! Tu pedido *#{nro}* fue confirmado ✅ Total: *{total}*. Te avisamos cuando esté listo.",
+)
+MSG_PEDIDO_LISTO_RETIRO = os.environ.get(
+    "MSG_PEDIDO_LISTO_RETIRO",
+    "¡Hola {nombre}! Tu pedido *#{nro}* ya está listo para retirar 🍦 ¡Te esperamos!",
+)
+MSG_PEDIDO_EN_CAMINO = os.environ.get(
+    "MSG_PEDIDO_EN_CAMINO",
+    "¡Hola {nombre}! Tu pedido *#{nro}* ya salió y está en camino 🛵",
+)
 ODOO_API_KEY = os.environ.get("ODOO_API_KEY", "")
 ODOO_DB      = os.environ.get("ODOO_DB", "")
 ODOO_LOGIN   = os.environ.get("ODOO_LOGIN", "")

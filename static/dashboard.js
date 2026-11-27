@@ -95,7 +95,7 @@ async function togglePausa() {
 }
 
 // ── TABS ──────────────────────────────────────────────────────────────────────
-const _TAB_TITULOS = { analytics: 'Analytics', historial: 'Conversaciones', archivos: 'Archivos', config: 'Configuración', webhooks: 'Webhooks', clientes: 'Clientes' };
+const _TAB_TITULOS = { pedidos: 'Pedidos', analytics: 'Analytics', historial: 'Conversaciones', archivos: 'Archivos', config: 'Configuración', webhooks: 'Webhooks', clientes: 'Clientes' };
 
 function switchTab(tab) {
   document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
@@ -109,6 +109,7 @@ function switchTab(tab) {
   if (tab === 'config') cargarConfiguracionTab();
   if (tab === 'webhooks') pintarUrlsWebhooks();
   if (tab === 'clientes') cargarClientesOdoo(true);
+  if (tab === 'pedidos') { cargarPedidos(); cargarResumenPedidos(); }
 }
 
 // ── ANALYTICS ─────────────────────────────────────────────────────────────────
@@ -392,6 +393,7 @@ async function cargarBranding() {
     if (d.color) {
       document.documentElement.style.setProperty('--accent', d.color);
     }
+    if (d.pedidos) activarModoPedidos();
   } catch (e) { /* mantiene los valores por defecto */ }
 }
 
@@ -656,6 +658,161 @@ async function unificarGrupo(primario, duplicados) {
   } catch (e) {
     estadoEl.textContent = 'Error: ' + e.message;
   }
+}
+
+// ── PEDIDOS (gestión de ventas sin Odoo) ─────────────────────────────────────
+let _filtroPedidos = '';
+let _pedidosTimer = null;
+
+const _ESTADO_PEDIDO = {
+  nuevo:      { label: 'Nuevo',      cls: 'badge-danger' },
+  confirmado: { label: 'Confirmado', cls: 'badge-primary' },
+  listo:      { label: 'Listo',      cls: 'badge-warning' },
+  entregado:  { label: 'Entregado',  cls: 'badge-success' },
+  cancelado:  { label: 'Cancelado',  cls: 'badge-secondary' },
+};
+
+function etiquetaEstadoPedido(p) {
+  if (p.estado === 'listo') return p.entrega === 'delivery' ? 'En camino' : 'Listo para retirar';
+  return (_ESTADO_PEDIDO[p.estado] || { label: p.estado }).label;
+}
+
+function formatoPesos(n) {
+  return '$' + Math.round(Number(n) || 0).toLocaleString('es-AR');
+}
+
+function activarModoPedidos() {
+  document.getElementById('navitem-pedidos').style.display = '';
+  // Sin Odoo, la pestaña de clientes sincronizados no tiene datos.
+  const cli = document.getElementById('navitem-clientes');
+  if (cli) cli.style.display = 'none';
+  document.getElementById('pedidos-desde').value = haceDias(30);
+  document.getElementById('pedidos-hasta').value = hoy();
+  switchTab('pedidos');
+  if (!_pedidosTimer) _pedidosTimer = setInterval(() => {
+    if (document.getElementById('panel-pedidos').classList.contains('active')) cargarPedidos();
+    else actualizarBadgePedidos();
+  }, 30000);
+}
+
+function setFiltroPedidos(estado) {
+  _filtroPedidos = estado;
+  document.querySelectorAll('#filtro-estado-pedidos button').forEach(b =>
+    b.classList.toggle('active', b.dataset.estado === estado));
+  cargarPedidos();
+}
+
+function _pintarBadge(porEstado) {
+  const n = (porEstado && porEstado.nuevo) || 0;
+  const badge = document.getElementById('badge-pedidos-nuevos');
+  badge.textContent = n;
+  badge.style.display = n ? '' : 'none';
+}
+
+async function actualizarBadgePedidos() {
+  try {
+    const res = await fetch('/pedidos?estado=nuevo&limite=1');
+    if (res.ok) _pintarBadge((await res.json()).por_estado);
+  } catch (e) { /* silencioso */ }
+}
+
+async function cargarPedidos() {
+  const estadoEl = document.getElementById('estado-pedidos');
+  const filtro = _filtroPedidos === 'todos' ? '' : _filtroPedidos;
+  try {
+    const res = await fetch(`/pedidos?estado=${encodeURIComponent(filtro)}&limite=200`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const d = await res.json();
+    _pintarBadge(d.por_estado);
+    let lista = d.pedidos;
+    if (_filtroPedidos === '') lista = lista.filter(p => ['nuevo', 'confirmado', 'listo'].includes(p.estado));
+    estadoEl.textContent = lista.length ? '' : 'No hay pedidos en esta vista.';
+    document.getElementById('lista-pedidos').innerHTML = lista.map(renderPedido).join('');
+  } catch (e) {
+    estadoEl.textContent = 'Error cargando pedidos: ' + e.message;
+  }
+}
+
+function _botonesPedido(p) {
+  const b = (estado, texto, cls) =>
+    `<button class="btn btn-sm ${cls}" onclick="cambiarEstadoPedido(${p.id}, '${estado}')">${texto}</button>`;
+  const listo = p.entrega === 'delivery' ? 'Salió (en camino)' : 'Listo para retirar';
+  const sig = {
+    nuevo:      [b('confirmado', 'Confirmar', 'btn-primary'), b('cancelado', 'Cancelar', 'btn-outline-secondary')],
+    confirmado: [b('listo', listo, 'btn-warning'), b('cancelado', 'Cancelar', 'btn-outline-secondary')],
+    listo:      [b('entregado', 'Entregado', 'btn-success')],
+  };
+  return (sig[p.estado] || []).join(' ');
+}
+
+function renderPedido(p) {
+  const est = _ESTADO_PEDIDO[p.estado] || { cls: 'badge-light' };
+  const items = (p.items || []).map(it => `
+      <li>${escHtml(String(it.cantidad))} × ${escHtml(it.producto)}${it.detalle ? ` <span class="text-muted">(${escHtml(it.detalle)})</span>` : ''}
+        ${it.precio_unitario ? `<span class="text-muted">— ${formatoPesos(it.precio_unitario)} c/u</span>` : ''}</li>`).join('');
+  const fecha = (p.creado_en || '').slice(0, 16).replace('T', ' ');
+  const entrega = p.entrega === 'delivery'
+    ? `<i class="fas fa-motorcycle"></i> Delivery${p.direccion ? ': ' + escHtml(p.direccion) : ''}`
+    : '<i class="fas fa-store"></i> Retira en sucursal';
+  const uid = encodeURIComponent(p.ig_user_id);
+  return `
+    <div class="pedido-card">
+      <div class="pedido-head">
+        <div><strong>#${p.id}</strong> · ${escHtml(p.nombre || 'Sin nombre')} ${canalBadge(p.canal)}
+          <span class="text-muted small ml-1">${escHtml(p.telefono || '')}</span></div>
+        <div><span class="badge ${est.cls}">${escHtml(etiquetaEstadoPedido(p))}</span>
+          <span class="text-muted small ml-2">${escHtml(fecha)}</span></div>
+      </div>
+      <ul class="pedido-items">${items}</ul>
+      <div class="pedido-meta small">
+        <span>${entrega}</span>
+        ${p.forma_pago ? `<span><i class="fas fa-wallet"></i> ${escHtml(p.forma_pago)}</span>` : ''}
+        ${p.notas ? `<span><i class="fas fa-sticky-note"></i> ${escHtml(p.notas)}</span>` : ''}
+      </div>
+      <div class="pedido-foot">
+        <span class="pedido-total">${formatoPesos(p.total)}</span>
+        <span class="pedido-acciones">
+          <button class="btn btn-sm btn-link" onclick="verChatPedido('${uid}')">Ver chat</button>
+          ${_botonesPedido(p)}
+        </span>
+      </div>
+    </div>`;
+}
+
+function verChatPedido(uid) {
+  switchTab('historial');
+  cargarConversacionDirecta(decodeURIComponent(uid));
+}
+
+async function cambiarEstadoPedido(id, estado) {
+  const estadoEl = document.getElementById('estado-pedidos');
+  try {
+    const r = await _postConfig(`/pedidos/${id}/estado`, { estado });
+    if (r.aviso === 'enviado') estadoEl.textContent = `Pedido #${id} actualizado — se le avisó al cliente.`;
+    else if (r.aviso === 'fallido') estadoEl.textContent = `Pedido #${id} actualizado, pero NO se pudo avisar al cliente (puede estar fuera de la ventana de 24 hs de WhatsApp). Avisale manualmente.`;
+    else estadoEl.textContent = `Pedido #${id} actualizado.`;
+    await cargarPedidos();
+    cargarResumenPedidos();
+  } catch (e) {
+    estadoEl.textContent = 'Error actualizando el pedido: ' + e.message;
+  }
+}
+
+async function cargarResumenPedidos() {
+  const desde = document.getElementById('pedidos-desde').value;
+  const hasta = document.getElementById('pedidos-hasta').value;
+  try {
+    const res = await fetch(`/pedidos/resumen?desde=${desde}&hasta=${hasta}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const d = await res.json();
+    document.getElementById('pv-pedidos').textContent = d.pedidos;
+    document.getElementById('pv-entrega').textContent = `${d.retiro} retiro · ${d.delivery} delivery`;
+    document.getElementById('pv-total').textContent = formatoPesos(d.total_vendido);
+    document.getElementById('pv-ticket').textContent = formatoPesos(d.ticket_promedio);
+    document.getElementById('pv-top').innerHTML = d.top_productos.length
+      ? d.top_productos.slice(0, 5).map(([prod, n]) => `${escHtml(prod)}: <strong>${n}</strong>`).join('<br>')
+      : '—';
+  } catch (e) { /* las tarjetas quedan en — */ }
 }
 
 // ── INIT ──────────────────────────────────────────────────────────────────────
