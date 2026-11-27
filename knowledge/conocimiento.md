@@ -1,41 +1,25 @@
-# ─── EMPRESA ──────────────────────────────────────────────────────────────────
-Nombre: Grupo Ideas
-Rubro: Empresa gráfica — impresiones digitales, cartelería, señalética, DTF, vinilos, sellos
-Ubicación: Formosa, Argentina
-Oficina: Av. 9 de Julio 194 esq. Corrientes, Formosa
-Taller: 16 de Julio 980, B° Itatí, Formosa
-Horario: Lunes a viernes 8-12 y 16-20hs | Sábados 8-12hs
-Correo: ventas@grupoideasgs.com
+# Grido Helados — [COMPLETAR nombre de la sucursal]
 
-# ─── SERVICIOS ────────────────────────────────────────────────────────────────
-- Impresiones digitales de gran formato
-- Cartelería interior y exterior
-- Señalética
-- DTF (transferencia directa a tela)
-- Vinilos decorativos y de corte
-- Sellos
-- Diseño gráfico
+## Datos de la sucursal
+- Dirección: [COMPLETAR]
+- Horario: [COMPLETAR — ej. lunes a domingo de 12 a 00 hs]
+- WhatsApp: [COMPLETAR]
+- Instagram: [COMPLETAR]
 
-# ─── ENTREGAS ────────────────────────────────────────────────────────────────
-- Formosa: retiro en oficina o taller
-- Corrientes y Resistencia: se coordina con el cliente (consultar disponibilidad)
+## Productos
+- Helado por peso: 1 kg, ½ kg, ¼ kg — [COMPLETAR cantidad máxima de sabores por tamaño]
+- Palitos y bombones: [COMPLETAR]
+- Tortas heladas y postres: [COMPLETAR]
+- Otros (cucuruchos, vasitos, milkshakes...): [COMPLETAR]
 
-# ─── CONDICIONES COMERCIALES ─────────────────────────────────────────────────
-- Seña del 50% para iniciar cualquier trabajo
-- Pago: alias gideas.oficina (Clelia Fernandez) o vhbertoli.mp (Victor Bertoli)
-- Siempre pedir comprobante de pago
-- Precios sin IVA — agregar 21% a consumidores finales
-- Clientes gremio: tienen lista de precios especial (verificar en sistema)
+## Sabores
+[COMPLETAR listado de sabores disponibles, o aclarar que varían y se consultan en la sucursal]
 
-# ─── PREGUNTAS FRECUENTES ─────────────────────────────────────────────────────
-P: ¿Hacen envíos?
-R: Sí, coordinamos entregas en Corrientes y Resistencia. En Formosa podés retirar en oficina o taller.
+## Delivery
+- Zona de cobertura: [COMPLETAR barrios / radio]
+- Costo de envío: [COMPLETAR]
+- Tiempo estimado: [COMPLETAR]
+- ¿Se usan apps de delivery (PedidosYa, Rappi)? [COMPLETAR]
 
-P: ¿Cuánto tarda un trabajo?
-R: Depende del tipo de trabajo. Consultá con el equipo para confirmar el plazo exacto.
-
-P: ¿Cómo pago?
-R: Por transferencia — alias gideas.oficina o vhbertoli.mp. Se requiere el 50% de seña para iniciar.
-
-P: ¿Trabajan con empresas/gremios?
-R: Sí, tenemos lista de precios especial para clientes gremio. Consultá con el equipo.
+## Preguntas frecuentes
+- [COMPLETAR — ej. ¿tienen opciones sin TACC / veganas? ¿hacen pedidos para eventos?]
