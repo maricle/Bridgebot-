@@ -7,3 +7,4 @@ tenacity>=8.2.0
 aiofiles>=23.0.0
 pypdf>=4.2.0
 tzdata
+Pillow>=10.0.0

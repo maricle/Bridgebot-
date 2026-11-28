@@ -45,7 +45,8 @@ async def _autenticar(client: httpx.AsyncClient) -> int | None:
 
 
 async def _execute_kw(client: httpx.AsyncClient, uid: int, model: str,
-                      method: str, args: list, kwargs: dict | None = None) -> Any:
+                      method: str, args: list, kwargs: dict | None = None,
+                      timeout: float = 15) -> Any:
     kwargs = kwargs or {}
     resp = await client.post(
         JSONRPC_URL,
@@ -59,7 +60,7 @@ async def _execute_kw(client: httpx.AsyncClient, uid: int, model: str,
                 "args": [ODOO_DB, uid, ODOO_API_KEY, model, method, args, kwargs],
             },
         },
-        timeout=15,
+        timeout=timeout,
     )
     data = resp.json()
     if "error" in data:
@@ -424,25 +425,108 @@ async def notificar_documento_recibido(user_id: str) -> None:
         log.error("Error notificando documento recibido a Odoo (user=%s): %s", user_id, e)
 
 
-async def registrar_nota_orden(order_id: int, mensaje: str) -> bool:
-    """Registra una nota interna (mail.mt_note) en el chatter de una sale.order."""
+async def registrar_nota_interna(model: str, record_id: int, mensaje: str) -> bool:
+    """Registra una nota interna (mail.mt_note) en el chatter de un registro."""
     if MODO_DEV:
-        log.info("MODO_DEV activo — nota NO registrada en Odoo (simulada): sale.order#%s", order_id)
+        log.info("MODO_DEV activo — nota NO registrada en Odoo (simulada): %s#%s", model, record_id)
         return True
     try:
         async with _sesion() as (client, uid):
             await _execute_kw(
-                client, uid, "sale.order", "message_post",
-                [[order_id]],
+                client, uid, model, "message_post",
+                [[record_id]],
                 {"body": mensaje, "message_type": "comment", "subtype_xmlid": "mail.mt_note"},
             )
-        log.info("Nota registrada en Odoo sale.order#%s", order_id)
+        log.info("Nota registrada en Odoo %s#%s", model, record_id)
         return True
     except _OdooNoDisponible:
         return False
     except Exception as e:
-        log.error("Error registrando nota en Odoo (sale.order#%s): %s", order_id, e)
+        log.error("Error registrando nota en Odoo (%s#%s): %s", model, record_id, e)
         return False
+
+
+async def registrar_nota_orden(order_id: int, mensaje: str) -> bool:
+    """Registra una nota interna (mail.mt_note) en el chatter de una sale.order."""
+    return await registrar_nota_interna("sale.order", order_id, mensaje)
+
+
+# ─── Preview de archivos CorelDRAW en tareas (Grupo Ideas) ────────────────────
+
+CAMPO_ARCHIVO_TAREA = "x_studio_archivo"
+CAMPO_FILENAME_TAREA = "x_studio_archivo_filename"
+CAMPO_PREVIEW_TAREA = "x_studio_preview"
+
+
+async def info_archivo_tarea(task_id: int) -> tuple[str, int | None]:
+    """(nombre_archivo, tamaño_en_bytes) de x_studio_archivo SIN descargar el
+    binario. El tamaño sale de ir.attachment; None si no se puede saber.
+    Lanza si falla la lectura de la tarea."""
+    async with _sesion() as (client, uid):
+        tareas = await _execute_kw(
+            client, uid, "project.task", "read",
+            [[task_id]], {"fields": [CAMPO_FILENAME_TAREA]},
+        )
+        filename = (tareas[0].get(CAMPO_FILENAME_TAREA) or "") if tareas else ""
+        tamanio = None
+        try:
+            adjuntos = await _execute_kw(
+                client, uid, "ir.attachment", "search_read",
+                [[["res_model", "=", "project.task"], ["res_id", "=", task_id],
+                  ["res_field", "=", CAMPO_ARCHIVO_TAREA]]],
+                {"fields": ["file_size"], "limit": 1},
+            )
+            tamanio = int(adjuntos[0]["file_size"]) if adjuntos else None
+        except Exception as e:
+            log.warning("No se pudo consultar el tamaño del archivo de la tarea %s: %s", task_id, e)
+    return filename, tamanio
+
+
+async def leer_archivo_tarea(task_id: int) -> tuple[str, str]:
+    """Devuelve (archivo_base64, nombre_archivo) de una project.task.
+    ("", "") si la tarea no tiene archivo. Lanza si falla el RPC."""
+    async with _sesion() as (client, uid):
+        tareas = await _execute_kw(
+            client, uid, "project.task", "read",
+            [[task_id]], {"fields": [CAMPO_ARCHIVO_TAREA, CAMPO_FILENAME_TAREA]},
+            timeout=180,
+        )
+    if not tareas:
+        return "", ""
+    tarea = tareas[0]
+    return tarea.get(CAMPO_ARCHIVO_TAREA) or "", tarea.get(CAMPO_FILENAME_TAREA) or ""
+
+
+async def guardar_preview_tarea(task_id: int, png_b64: str) -> bool:
+    """Escribe la miniatura PNG (base64) en x_studio_preview de la tarea."""
+    if MODO_DEV:
+        log.info("MODO_DEV activo — preview NO guardada en Odoo (simulada): project.task#%s (%d bytes b64)",
+                 task_id, len(png_b64))
+        return True
+    try:
+        async with _sesion() as (client, uid):
+            await _execute_kw(
+                client, uid, "project.task", "write",
+                [[task_id], {CAMPO_PREVIEW_TAREA: png_b64}], timeout=60,
+            )
+        log.info("Preview CDR guardada en project.task#%s", task_id)
+        return True
+    except _OdooNoDisponible:
+        return False
+    except Exception as e:
+        log.error("Error guardando preview en project.task#%s: %s", task_id, e)
+        return False
+
+
+async def buscar_tareas_sin_preview(limit: int = 50) -> list[int]:
+    """Ids de tareas con archivo cargado y sin preview. Solo ids: el binario
+    se lee después de a una tarea."""
+    async with _sesion() as (client, uid):
+        return await _execute_kw(
+            client, uid, "project.task", "search",
+            [[[CAMPO_ARCHIVO_TAREA, "!=", False], [CAMPO_PREVIEW_TAREA, "=", False]]],
+            {"limit": limit, "order": "id desc"}, timeout=60,
+        )
 
 
 async def _leer_telefonos_partner(client, uid, partner_id: int) -> list[dict]:
