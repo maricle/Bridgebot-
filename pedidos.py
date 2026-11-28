@@ -67,6 +67,27 @@ def etiqueta_estado(estado: str, entrega: str = "retiro") -> str:
     return _ETIQUETAS_ESTADO.get(estado, estado)
 
 
+def hoy_local():
+    """Fecha de hoy en la zona horaria del negocio (el servidor corre en UTC)."""
+    import datetime
+    from zoneinfo import ZoneInfo
+
+    from config import ZONA_HORARIA
+    return datetime.datetime.now(ZoneInfo(ZONA_HORARIA)).date()
+
+
+def hora_local(iso: str) -> str:
+    """'2026-11-27T23:58:00+00:00' → '27/11 20:58' en la zona horaria del negocio."""
+    import datetime
+    from zoneinfo import ZoneInfo
+
+    from config import ZONA_HORARIA
+    try:
+        return datetime.datetime.fromisoformat(iso).astimezone(ZoneInfo(ZONA_HORARIA)).strftime("%d/%m %H:%M")
+    except (TypeError, ValueError):
+        return (iso or "")[:16]
+
+
 def formatear_monto(valor) -> str:
     try:
         return f"${float(valor):,.0f}".replace(",", ".")
@@ -180,11 +201,15 @@ def _mensaje_para_estado(pedido: dict, estado: str) -> str:
         return ""
     if not plantilla:
         return ""
+    import config as cfg
     nombre = (pedido.get("nombre") or "").split()
     return plantilla.format(
         nombre=nombre[0] if nombre else "",
         nro=pedido["id"],
         total=formatear_monto(pedido.get("total")),
+        negocio=cfg.NOMBRE_NEGOCIO,
+        direccion=cfg.DIRECCION_NEGOCIO,
+        alias=cfg.ALIAS_TRANSFERENCIA,
     )
 
 
@@ -238,7 +263,7 @@ async def contexto_estado_pedidos(user_id: str) -> str:
     for p in pedidos:
         productos = ", ".join(f"{it['cantidad']} {it['producto']}" for it in p["items"])
         lineas.append(
-            f"- Pedido #{p['id']} ({p['creado_en'][:16].replace('T', ' ')}) | "
+            f"- Pedido #{p['id']} ({hora_local(p['creado_en'])}) | "
             f"Estado: {etiqueta_estado(p['estado'], p['entrega'])} | {productos} | "
             f"Total {formatear_monto(p['total'])} | {p['entrega']}"
         )

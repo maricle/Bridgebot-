@@ -1,6 +1,5 @@
 """Gestión de pedidos sin Odoo (PEDIDOS_LOCALES) — instancia bridgebot-ventas."""
 
-import datetime
 import json
 import uuid
 from unittest.mock import AsyncMock, patch
@@ -144,8 +143,12 @@ async def test_resumen_de_ventas_excluye_cancelados():
     a = await _pedido()
     b = await _pedido()
     await db.actualizar_estado_pedido(b["id"], "cancelado")
-    hoy = datetime.date.today()
+    hoy = pedidos.hoy_local()
     r = await pedidos.resumen_ventas(hoy, hoy)
     ids = {p["id"] for p in await db.pedidos_en_periodo(hoy, hoy)}
     assert a["id"] in ids and b["id"] not in ids
     assert r["total_vendido"] >= 12000
+
+
+def test_hora_local_convierte_utc_a_la_zona_del_negocio():
+    assert pedidos.hora_local("2026-11-28T00:30:00+00:00") == "27/11 21:30"

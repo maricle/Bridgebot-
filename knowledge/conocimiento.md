@@ -1,7 +1,8 @@
-# Grido Helados — [COMPLETAR nombre de la sucursal]
+# Grido Helados
+
+<!-- Nombre, dirección y alias se cargan en el panel: Configuración → Datos del negocio -->
 
 ## Datos de la sucursal
-- Dirección: [COMPLETAR]
 - Horario: [COMPLETAR — ej. lunes a domingo de 12 a 00 hs]
 - WhatsApp: [COMPLETAR]
 - Instagram: [COMPLETAR]

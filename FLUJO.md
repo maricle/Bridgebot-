@@ -99,7 +99,8 @@ Mismo flujo que WhatsApp con estas diferencias:
    - Instrucciones del agente (agente.md)
    - Información de la empresa (conocimiento.md + 01_reglas_comerciales.md)
    - Canal actual (WHATSAPP / INSTAGRAM)
-   - Flujo específico si detecta keywords (cartelería / gráfica)
+   - Identidad del negocio (nombre, asistente, dirección, sucursales, alias)
+   - Flujo específico de cada área detectada (knowledge/areas.json)
    - Precios si el mensaje los pide (lazy-load)
    - Link a WA_NUMERO_SOPORTE si está configurado
    - Datos conocidos del cliente (si existen)
@@ -119,9 +120,8 @@ El system prompt se construye dinámicamente según el mensaje:
 | Condición | Se agrega al prompt |
 |---|---|
 | Keywords de precio (precio, cuánto, vale...) | Lista de precios completa |
-| Keywords de cartelería (lona, vinilo, banner...) | `02_flujo_carteleria.md` |
-| Keywords de gráfica (impresión, DTF, talonario...) | `03_flujo_grafica_impresiones.md` |
-| Ambos tipos detectados | Ambos flujos |
+| Keywords de un área de `areas.json` | `instrucciones` del área + su archivo de flujo (`archivo_id`) si tiene |
+| Varias áreas detectadas | Todas, sin repetir archivos |
 
 ---
 
@@ -136,7 +136,7 @@ Se ejecuta en background después de cada respuesta.
 4. Claude devuelve JSON: { tiene_lead, nombre, telefono, email, descripcion, destino }
 5. Si tiene_lead=false o ya hay lead activo (últimas 2hs) → no hacer nada
 6. Si MODO_DEV → loguear y no crear nada en Odoo
-7. Resolver destino (carteleria=company 4/user 8, oficina=company 5/user 10)
+7. Resolver destino Odoo según el área detectada (`ODOO_DESTINO_<CLAVE>`)
 8. crear_lead() en Odoo CRM con nombre, teléfono, email, descripción, transcripción HTML
 9. Guardar lead en DB local
 10. Guardar/actualizar datos del cliente (nombre, teléfono, email)
@@ -193,8 +193,8 @@ Cada área de `knowledge/areas.json` referencia una clave vía su campo opcional
 
 | Variable | Destino | Área que la referencia (`areas.json`) |
 |---|---|---|
-| `ODOO_DESTINO_CARTELERIA=4:8` | Company 4 / Usuario 8 | área con `"odoo_destino": "carteleria"` |
-| `ODOO_DESTINO_OFICINA=5:10` | Company 5 / Usuario 10 | área con `"odoo_destino": "oficina"` |
+| `ODOO_DESTINO_MAYORISTA=4:8` | Company 4 / Usuario 8 | área con `"odoo_destino": "mayorista"` |
+| `ODOO_DESTINO_MINORISTA=5:10` | Company 5 / Usuario 10 | área con `"odoo_destino": "minorista"` |
 
 El destino se resuelve determinísticamente detectando las áreas mencionadas en la
 conversación (`config.detectar_areas`) y mapeándolas a su `odoo_destino`
@@ -203,28 +203,53 @@ se usa `ODOO_DESTINO_DEFAULT` si existe, o la empresa/usuario por defecto de Odo
 
 ---
 
+## Datos del negocio (configuración, no código)
+
+El código no contiene datos de ningún cliente: la misma app se despliega para
+varias empresas (una rama + un servicio de Railway por empresa). Todo lo
+específico de cada negocio es configuración — env var como valor inicial,
+editable después desde `/dashboard` → Configuración:
+
+| Dato | Variable | Uso |
+|---|---|---|
+| Nombre del negocio | `NOMBRE_NEGOCIO` | Dashboard, prompt, mensajes a clientes |
+| Nombre del asistente | `BOT_NOMBRE` | Prompt y transcripción del lead |
+| Dirección principal | `DIRECCION_NEGOCIO` | Prompt, avisos de retiro |
+| Datos para transferencias | `ALIAS_TRANSFERENCIA` | Prompt, mensajes con datos de pago |
+| Sucursales | `SUCURSALES` (JSON) | Prompt y webhooks `/odoo/webhook/trabajo-listo-<id>` |
+
+Formato de `SUCURSALES`:
+
+```json
+[
+  {"id": "centro", "nombre": "Local Centro", "direccion": "Calle 123",
+   "alias": "*centro.mp* - Titular", "plantilla_wa": "trabajo_listo_centro", "idioma": "es_AR"}
+]
+```
+
+Solo `id` es obligatorio. `alias` vacío → se usa `ALIAS_TRANSFERENCIA`.
+`plantilla_wa` vacía → el aviso se manda como texto libre (solo funciona dentro
+de la ventana de 24 hs de WhatsApp).
+
+Los datos propios de la integración con Odoo de cada negocio también son
+configuración: `WA_PLANTILLA_ORDEN_CONFIRMADA` (plantilla de Meta para orden
+confirmada; vacía = texto libre) y `ODOO_CAMPO_SALDO` (campo de `sale.order`
+con el saldo pendiente; vacío = `amount_total`).
+
 ## Knowledge files (por rama/cliente)
 
-### Clever CNC (`main` / `clever`)
 ```
 knowledge/
-├── agente.md          # Instrucciones del bot (comportamiento)
-├── conocimiento.md    # Info de la empresa Clever CNC
-└── precios.md         # Lista de precios
+├── agente.md                 # Instrucciones del bot (comportamiento)
+├── conocimiento.md           # Info de la empresa
+├── 01_reglas_comerciales.md  # Reglas, condiciones, plazos (siempre cargado)
+├── areas.json                # Áreas del negocio: keywords, instrucciones, flujos
+├── 0X_flujo_*.md             # Opcional — flujos largos referenciados desde areas.json
+└── precios.md                # Lista de precios (lazy)
 ```
 
-### Grupo Ideas (`grupo-ideas`)
-```
-knowledge/
-├── agente.md                       # VictorIA — instrucciones del bot
-├── conocimiento.md                 # Info de la empresa Grupo Ideas
-├── 01_reglas_comerciales.md        # Reglas, condiciones, plazos (siempre cargado)
-├── 02_flujo_carteleria.md          # Flujo + precios cartelería (lazy)
-├── 03_flujo_grafica_impresiones.md # Flujo + precios gráfica (lazy)
-└── precios.md                      # Vacío (precios embebidos en archivos de flujo)
-```
-
-Los archivos de knowledge están marcados con `--skip-worktree` para mantener versiones locales por rama sin commitear cambios frecuentes de precios/flujo.
+El contenido de `knowledge/` de cada cliente vive solo en su rama y nunca se
+mergea a `main` ni a la rama de otro cliente.
 
 ---
 
@@ -247,8 +272,7 @@ Los archivos de knowledge están marcados con `--skip-worktree` para mantener ve
 | `ODOO_API_KEY` | API key de Odoo |
 | `ODOO_DB` | Nombre de la base de datos Odoo |
 | `ODOO_LOGIN` | Email del usuario Odoo |
-| `ODOO_DESTINO_<CLAVE>` | Opcional — solo para negocios con más de una empresa en Odoo (ej. Grupo Ideas). `company_id:user_id` por cada `odoo_destino` usado en `areas.json`. Si el negocio tiene una sola empresa, no hace falta definir ninguna. |
+| `ODOO_DESTINO_<CLAVE>` | Opcional — solo para negocios con más de una empresa en Odoo. `company_id:user_id` por cada `odoo_destino` usado en `areas.json`. Si el negocio tiene una sola empresa, no hace falta definir ninguna. |
 | `BOT_NOMBRE` | Nombre del bot mostrado en la transcripción del lead en Odoo (default: "Asistente") |
 | `ODOO_NOTIFICAR_USUARIOS` | IDs de usuarios Odoo a notificar al crear lead (ej: `3,7`) |
-| `TURSO_URL` | URL de la base de datos Turso |
-| `TURSO_TOKEN` | Token de autenticación Turso |
+| `DATABASE_URL` | PostgreSQL (Railway la inyecta desde el servicio Postgres del proyecto) |

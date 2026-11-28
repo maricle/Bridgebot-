@@ -830,9 +830,10 @@ async def contar_pedidos_por_estado() -> dict[str, int]:
 
 async def pedidos_en_periodo(desde, hasta) -> list[dict]:
     """Pedidos no cancelados creados entre dos fechas (date), para el resumen de ventas."""
+    from config import ZONA_HORARIA
     rows = await _query(
         """SELECT * FROM pedidos WHERE estado <> 'cancelado'
-           AND DATE(creado_en) BETWEEN ? AND ? ORDER BY id""",
-        (desde, hasta),
+           AND DATE(creado_en AT TIME ZONE ?) BETWEEN ? AND ? ORDER BY id""",
+        (ZONA_HORARIA, desde, hasta),
     )
     return [_pedido_a_dict(r) for r in rows]

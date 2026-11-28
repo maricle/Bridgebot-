@@ -275,19 +275,36 @@
           <div class="row">
             <div class="col-lg-5 mb-4">
               <div class="card shadow">
-                <div class="card-header py-3"><h6 class="m-0 font-weight-bold text-primary">Variables</h6></div>
+                <div class="card-header py-3"><h6 class="m-0 font-weight-bold text-primary">Datos del negocio</h6></div>
                 <div class="card-body">
                   <div class="form-group">
                     <label for="cfg-nombre-negocio">Nombre del negocio</label>
-                    <input type="text" id="cfg-nombre-negocio" class="form-control" placeholder="BridgeBot">
+                    <input type="text" id="cfg-nombre-negocio" class="form-control" placeholder="Mi Empresa">
+                  </div>
+                  <div class="form-group">
+                    <label for="cfg-bot-nombre">Nombre del asistente</label>
+                    <input type="text" id="cfg-bot-nombre" class="form-control" placeholder="Asistente">
                   </div>
                   <div class="form-group">
                     <label for="cfg-saludo">Saludo de bienvenida</label>
                     <input type="text" id="cfg-saludo" class="form-control" placeholder="¡Hola! 👋 ¿En qué te puedo ayudar hoy?">
                   </div>
                   <div class="form-group">
-                    <label for="cfg-alias">Alias de transferencia</label>
-                    <input type="text" id="cfg-alias" class="form-control" placeholder="tuempresa.mp">
+                    <label for="cfg-direccion">Dirección principal</label>
+                    <input type="text" id="cfg-direccion" class="form-control" placeholder="Calle 123, Ciudad">
+                  </div>
+                  <div class="form-group">
+                    <label for="cfg-alias">Datos para transferencias</label>
+                    <input type="text" id="cfg-alias" class="form-control" placeholder="*empresa.mp* - Titular de la cuenta">
+                  </div>
+                  <div class="form-group">
+                    <label for="cfg-sucursales">Sucursales <span class="text-muted small">(opcional, JSON)</span></label>
+                    <textarea id="cfg-sucursales" class="form-control" rows="6" spellcheck="false"
+                              placeholder='[{"id": "centro", "nombre": "Local Centro", "direccion": "Calle 123", "alias": "", "plantilla_wa": ""}]'></textarea>
+                    <small class="form-text text-muted">
+                      Cada sucursal habilita el webhook <code>/odoo/webhook/trabajo-listo-&lt;id&gt;</code>.
+                      <code>alias</code> vacío usa el de arriba; <code>plantilla_wa</code> vacía envía texto libre.
+                    </small>
                   </div>
                   <div class="form-group">
                     <label for="cfg-color">Color del dashboard</label>
@@ -349,14 +366,9 @@
                   </thead>
                   <tbody id="tabla-webhooks">
                     <tr><td><span class="badge badge-primary">POST</span></td><td class="wh-url" data-path="/odoo/webhook/orden-confirmada">/odoo/webhook/orden-confirmada</td>
-                      <td>Se confirma una orden de venta — envía la plantilla <code>presupuesto_2</code>.</td>
+                      <td id="wh-desc-orden-confirmada">Se confirma una orden de venta.</td>
                       <td><code>name</code>/<code>display_name</code>, <code>amount_total</code>, <code>partner_id</code></td></tr>
-                    <tr><td><span class="badge badge-primary">POST</span></td><td class="wh-url" data-path="/odoo/webhook/trabajo-listo-taller">/odoo/webhook/trabajo-listo-taller</td>
-                      <td>Trabajo listo para retirar en el Taller (16 de julio 980) — plantilla <code>trabajo_listo_taller</code>.</td>
-                      <td><code>sale_order_id</code> (o la propia sale.order), <code>partner_id</code></td></tr>
-                    <tr><td><span class="badge badge-primary">POST</span></td><td class="wh-url" data-path="/odoo/webhook/trabajo-listo-oficina">/odoo/webhook/trabajo-listo-oficina</td>
-                      <td>Trabajo listo para retirar en Oficina (9 de julio 194) — plantilla <code>trabajo_listo</code>.</td>
-                      <td><code>sale_order_id</code> (o la propia sale.order), <code>partner_id</code></td></tr>
+                    <!-- filas de trabajo-listo-<sucursal>: se generan desde SUCURSALES (ver pintarUrlsWebhooks) -->
                     <tr><td><span class="badge badge-primary">POST</span></td><td class="wh-url" data-path="/odoo/webhook/trabajo-listo">/odoo/webhook/trabajo-listo</td>
                       <td>Versión genérica (sin sucursal) — texto libre, solo funciona dentro de la ventana de 24hs.</td>
                       <td><code>sale_order_id</code>, <code>partner_id</code></td></tr>

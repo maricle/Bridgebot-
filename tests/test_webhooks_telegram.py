@@ -78,17 +78,17 @@ async def test_correo_valido_registra_usuario():
     with patch("telegram_bot.enviar_mensaje", new=AsyncMock(return_value=True)):
         await webhooks_telegram.recibir_telegram(FakeRequest(_update_contacto(chat_id, "+5493700000003")))
 
-    with patch("odoo_crm.validar_usuario", new=AsyncMock(return_value={"odoo_user_id": 7, "nombre": "Maria Bertoli"})) as mock_validar, \
+    with patch("odoo_crm.validar_usuario", new=AsyncMock(return_value={"odoo_user_id": 7, "nombre": "Maria Test"})) as mock_validar, \
          patch("telegram_bot.enviar_mensaje", new=AsyncMock(return_value=True)) as mock_envio:
-        resultado = await webhooks_telegram.recibir_telegram(FakeRequest(_update_texto(chat_id, "maria@grupoideas.com")))
+        resultado = await webhooks_telegram.recibir_telegram(FakeRequest(_update_texto(chat_id, "maria@example.com")))
 
     assert resultado == {"ok": True}
-    mock_validar.assert_called_once_with("maria@grupoideas.com", "+5493700000003")
+    mock_validar.assert_called_once_with("maria@example.com", "+5493700000003")
     assert "validado" in mock_envio.call_args.args[2].lower()
-    assert "Maria Bertoli" in mock_envio.call_args.args[2]
+    assert "Maria Test" in mock_envio.call_args.args[2]
 
     usuario = await db.obtener_telegram_usuario(str(chat_id))
-    assert usuario["nombre"] == "Maria Bertoli"
+    assert usuario["nombre"] == "Maria Test"
     assert usuario["odoo_user_id"] == 7
 
 

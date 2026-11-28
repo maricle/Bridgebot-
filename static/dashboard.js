@@ -9,10 +9,13 @@ let _canalFiltro = '';
 let _currentCanal = '';
 
 // ── UTILS ─────────────────────────────────────────────────────────────────────
-function hoy() { return new Date().toISOString().split('T')[0]; }
+// Fecha local (AAAA-MM-DD) — toISOString() da la fecha UTC, que en Argentina
+// después de las 21 hs ya es el día siguiente.
+function _fechaLocal(d) { return d.toLocaleDateString('sv-SE'); }
+function hoy() { return _fechaLocal(new Date()); }
 function haceDias(n) {
   const d = new Date(); d.setDate(d.getDate() - n);
-  return d.toISOString().split('T')[0];
+  return _fechaLocal(d);
 }
 function escHtml(s) {
   return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
@@ -393,6 +396,7 @@ async function cargarBranding() {
     if (d.color) {
       document.documentElement.style.setProperty('--accent', d.color);
     }
+    if (d.zona_horaria) _zonaHoraria = d.zona_horaria;
     if (d.pedidos) activarModoPedidos();
   } catch (e) { /* mantiene los valores por defecto */ }
 }
@@ -424,7 +428,11 @@ async function _postConfig(url, body) {
     if (!key) throw new Error('Se necesita la API key para guardar');
     res = await intentar(key);
   }
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) {
+    let detalle = `HTTP ${res.status}`;
+    try { detalle = (await res.json()).detail || detalle; } catch (e) { /* sin cuerpo JSON */ }
+    throw new Error(detalle);
+  }
   return res.json();
 }
 
@@ -435,8 +443,11 @@ async function cargarConfiguracionTab() {
     const res = await fetch('/config');
     const d = await res.json();
     document.getElementById('cfg-nombre-negocio').value = d.NOMBRE_NEGOCIO || '';
+    document.getElementById('cfg-bot-nombre').value = d.BOT_NOMBRE || '';
     document.getElementById('cfg-saludo').value = d.SALUDO_BIENVENIDA || '';
+    document.getElementById('cfg-direccion').value = d.DIRECCION_NEGOCIO || '';
     document.getElementById('cfg-alias').value = d.ALIAS_TRANSFERENCIA || '';
+    document.getElementById('cfg-sucursales').value = d.SUCURSALES || '';
     document.getElementById('cfg-color').value = d.DASHBOARD_COLOR || '#4f46e5';
     document.getElementById('cfg-auto-respuesta').checked = !!d.AUTO_RESPUESTA;
   } catch (e) {
@@ -466,8 +477,11 @@ async function guardarConfiguracion() {
   try {
     await _postConfig('/config', {
       NOMBRE_NEGOCIO: document.getElementById('cfg-nombre-negocio').value.trim(),
+      BOT_NOMBRE: document.getElementById('cfg-bot-nombre').value.trim(),
       SALUDO_BIENVENIDA: document.getElementById('cfg-saludo').value.trim(),
+      DIRECCION_NEGOCIO: document.getElementById('cfg-direccion').value.trim(),
       ALIAS_TRANSFERENCIA: document.getElementById('cfg-alias').value.trim(),
+      SUCURSALES: document.getElementById('cfg-sucursales').value.trim(),
       DASHBOARD_COLOR: document.getElementById('cfg-color').value,
       AUTO_RESPUESTA: document.getElementById('cfg-auto-respuesta').checked,
     });
@@ -493,7 +507,27 @@ async function guardarKnowledge() {
 }
 
 // ── WEBHOOKS ───────────────────────────────────────────────────────────────────
-function pintarUrlsWebhooks() {
+async function pintarUrlsWebhooks() {
+  // Filas de trabajo-listo por sucursal, generadas desde la configuración del negocio.
+  try {
+    const res = await fetch('/dashboard-config');
+    if (res.ok) {
+      const d = await res.json();
+      document.getElementById('wh-desc-orden-confirmada').innerHTML = d.plantilla_orden_confirmada
+        ? `Se confirma una orden de venta — envía la plantilla <code>${escHtml(d.plantilla_orden_confirmada)}</code>.`
+        : 'Se confirma una orden de venta — texto libre (solo dentro de la ventana de 24hs).';
+      document.querySelectorAll('#tabla-webhooks .wh-sucursal').forEach(tr => tr.remove());
+      const ancla = document.querySelector('#tabla-webhooks tr');
+      (d.sucursales || []).slice().reverse().forEach(s => {
+        const envio = s.plantilla_wa ? `plantilla <code>${escHtml(s.plantilla_wa)}</code>` : 'texto libre';
+        ancla.insertAdjacentHTML('afterend', `
+          <tr class="wh-sucursal"><td><span class="badge badge-primary">POST</span></td>
+            <td class="wh-url" data-path="/odoo/webhook/trabajo-listo-${encodeURIComponent(s.id)}"></td>
+            <td>Trabajo listo para retirar en ${escHtml(s.nombre)}${s.direccion ? ` (${escHtml(s.direccion)})` : ''} — ${envio}.</td>
+            <td><code>sale_order_id</code> (o la propia sale.order), <code>partner_id</code></td></tr>`);
+      });
+    }
+  } catch (e) { /* deja la tabla estática */ }
   document.querySelectorAll('#tabla-webhooks .wh-url').forEach(td => {
     td.textContent = location.origin + td.dataset.path;
   });
@@ -662,6 +696,7 @@ async function unificarGrupo(primario, duplicados) {
 
 // ── PEDIDOS (gestión de ventas sin Odoo) ─────────────────────────────────────
 let _filtroPedidos = '';
+let _zonaHoraria = 'America/Argentina/Buenos_Aires';
 let _pedidosTimer = null;
 
 const _ESTADO_PEDIDO = {
@@ -750,7 +785,11 @@ function renderPedido(p) {
   const items = (p.items || []).map(it => `
       <li>${escHtml(String(it.cantidad))} × ${escHtml(it.producto)}${it.detalle ? ` <span class="text-muted">(${escHtml(it.detalle)})</span>` : ''}
         ${it.precio_unitario ? `<span class="text-muted">— ${formatoPesos(it.precio_unitario)} c/u</span>` : ''}</li>`).join('');
-  const fecha = (p.creado_en || '').slice(0, 16).replace('T', ' ');
+  let fecha = (p.creado_en || '').slice(0, 16).replace('T', ' ');
+  try {
+    fecha = new Date(p.creado_en).toLocaleString('es-AR', {
+      timeZone: _zonaHoraria, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  } catch (e) { /* deja el ISO recortado */ }
   const entrega = p.entrega === 'delivery'
     ? `<i class="fas fa-motorcycle"></i> Delivery${p.direccion ? ': ' + escHtml(p.direccion) : ''}`
     : '<i class="fas fa-store"></i> Retira en sucursal';

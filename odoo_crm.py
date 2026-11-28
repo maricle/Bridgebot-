@@ -311,12 +311,16 @@ async def buscar_orden_por_id(order_id: int) -> dict | None:
     Se usa cuando el webhook de "trabajo listo" no manda el número de orden
     en el payload — el selector de campos del Webhook nativo de Odoo es
     limitado y a veces solo deja elegir Cliente y URL de acceso."""
+    from config import ODOO_CAMPO_SALDO
+    campos = ["id", "name", "amount_total", "access_url", "partner_id"]
+    if ODOO_CAMPO_SALDO:
+        campos.append(ODOO_CAMPO_SALDO)
     try:
         async with _sesion() as (client, uid):
             ordenes = await _execute_kw(
                 client, uid, "sale.order", "search_read",
                 [[["id", "=", order_id]]],
-                {"fields": ["id", "name", "amount_total", "access_url", "partner_id", "x_studio_saldo"], "limit": 1},
+                {"fields": campos, "limit": 1},
             )
             return ordenes[0] if ordenes else None
     except _OdooNoDisponible:

@@ -100,8 +100,19 @@ async def dashboard():
 
 @router.get("/dashboard-config")
 async def dashboard_config():
-    from config import DASHBOARD_COLOR, NOMBRE_NEGOCIO, PEDIDOS_LOCALES
-    return {"nombre": NOMBRE_NEGOCIO, "color": DASHBOARD_COLOR, "pedidos": PEDIDOS_LOCALES}
+    import config as cfg
+    return {
+        "nombre": cfg.NOMBRE_NEGOCIO,
+        "color": cfg.DASHBOARD_COLOR,
+        "pedidos": cfg.PEDIDOS_LOCALES,
+        "sucursales": [
+            {"id": s["id"], "nombre": s.get("nombre") or s["id"], "direccion": s.get("direccion") or "",
+             "plantilla_wa": s.get("plantilla_wa") or ""}
+            for s in cfg.SUCURSALES
+        ],
+        "plantilla_orden_confirmada": cfg.WA_PLANTILLA_ORDEN_CONFIRMADA,
+        "zona_horaria": cfg.ZONA_HORARIA,
+    }
 
 
 # ─── PEDIDOS (gestión de ventas sin Odoo) ─────────────────────────────────────
@@ -119,7 +130,7 @@ async def ver_pedidos(estado: str = "", limite: int = 100):
 async def resumen_pedidos(desde: str = "", hasta: str = ""):
     import datetime
     import pedidos
-    hoy = datetime.date.today()
+    hoy = pedidos.hoy_local()
     try:
         d = datetime.date.fromisoformat(desde) if desde else hoy - datetime.timedelta(days=30)
         h = datetime.date.fromisoformat(hasta) if hasta else hoy
@@ -141,20 +152,25 @@ async def cambiar_estado_pedido(pedido_id: int, request: Request):
 
 _CONFIG_CLAVES = {
     "SALUDO_BIENVENIDA", "AUTO_RESPUESTA", "ALIAS_TRANSFERENCIA",
-    "NOMBRE_NEGOCIO", "DASHBOARD_COLOR",
+    "NOMBRE_NEGOCIO", "DASHBOARD_COLOR", "BOT_NOMBRE", "DIRECCION_NEGOCIO",
+    "SUCURSALES",
 }
 
 
 @router.get("/config")
 async def obtener_configuracion():
-    from config import (ALIAS_TRANSFERENCIA, AUTO_RESPUESTA, DASHBOARD_COLOR,
-                        NOMBRE_NEGOCIO, SALUDO)
+    import json
+
+    import config as cfg
     return {
-        "SALUDO_BIENVENIDA": SALUDO,
-        "AUTO_RESPUESTA": AUTO_RESPUESTA,
-        "ALIAS_TRANSFERENCIA": ALIAS_TRANSFERENCIA,
-        "NOMBRE_NEGOCIO": NOMBRE_NEGOCIO,
-        "DASHBOARD_COLOR": DASHBOARD_COLOR,
+        "SALUDO_BIENVENIDA": cfg.SALUDO,
+        "AUTO_RESPUESTA": cfg.AUTO_RESPUESTA,
+        "ALIAS_TRANSFERENCIA": cfg.ALIAS_TRANSFERENCIA,
+        "NOMBRE_NEGOCIO": cfg.NOMBRE_NEGOCIO,
+        "DASHBOARD_COLOR": cfg.DASHBOARD_COLOR,
+        "BOT_NOMBRE": cfg.BOT_NOMBRE,
+        "DIRECCION_NEGOCIO": cfg.DIRECCION_NEGOCIO,
+        "SUCURSALES": json.dumps(cfg.SUCURSALES, ensure_ascii=False, indent=2) if cfg.SUCURSALES else "",
     }
 
 
@@ -162,6 +178,17 @@ async def obtener_configuracion():
 async def guardar_configuracion(request: Request):
     await verificar_api_key(request)
     body = await request.json()
+    if "SUCURSALES" in body:
+        import json
+        texto = str(body["SUCURSALES"] or "").strip()
+        if texto:
+            try:
+                datos = json.loads(texto)
+            except json.JSONDecodeError as e:
+                raise HTTPException(status_code=400, detail=f"Sucursales: JSON inválido ({e})")
+            if not isinstance(datos, list) or not all(isinstance(s, dict) and str(s.get("id") or "").strip() for s in datos):
+                raise HTTPException(status_code=400, detail='Sucursales: tiene que ser una lista de objetos, cada uno con "id"')
+        body["SUCURSALES"] = texto
     for clave in _CONFIG_CLAVES:
         if clave in body:
             await guardar_config(f"config:{clave}", str(body[clave]))

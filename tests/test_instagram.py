@@ -15,7 +15,7 @@ from instagram import extraer_archivos, extraer_mensaje, extraer_message_id
 
 _MID   = "m_ABCdefGHI123xyz"
 _SENDER = "5493705137369"
-_PAGE   = "17841456843060136"
+_PAGE   = "17840000000000001"
 
 
 def _payload_texto(sender: str = _SENDER, texto: str = "Hola IG",

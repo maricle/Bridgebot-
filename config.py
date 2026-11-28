@@ -15,7 +15,7 @@ def _require(key: str) -> str:
 VERIFY_TOKEN    = _require("META_VERIFY_TOKEN")
 APP_SECRET      = _require("META_APP_SECRET")
 IG_ACCESS_TOKEN = _require("IG_ACCESS_TOKEN")
-IG_ACCOUNT_ID   = os.environ.get("IG_ACCOUNT_ID", "17841456843060136")
+IG_ACCOUNT_ID   = os.environ.get("IG_ACCOUNT_ID", "")
 
 # ─── WHATSAPP ─────────────────────────────────────────────────────────────────
 WA_ACCESS_TOKEN    = os.environ.get("WA_ACCESS_TOKEN", "")
@@ -42,9 +42,70 @@ MODO_DEV = os.environ.get("MODO_DEV", "false").lower() == "true"
 SALUDO = os.environ.get("SALUDO_BIENVENIDA", "¡Hola! 👋 ¿En qué te puedo ayudar hoy?")
 BOT_NOMBRE = os.environ.get("BOT_NOMBRE", "Asistente")
 
-# ─── DASHBOARD ────────────────────────────────────────────────────────────────
+# ─── DATOS DEL NEGOCIO ────────────────────────────────────────────────────────
+# Todo lo específico de cada empresa vive acá (env var como default, editable
+# desde /dashboard → Configuración). El código no debe tener datos de ningún
+# cliente: la misma app se despliega para varias empresas.
 NOMBRE_NEGOCIO   = os.environ.get("NOMBRE_NEGOCIO", "BridgeBot")
 DASHBOARD_COLOR  = os.environ.get("DASHBOARD_COLOR", "#4f46e5")
+
+# Zona horaria del negocio: la base guarda en UTC, los reportes por día y las
+# horas que se muestran se pasan a esta zona.
+ZONA_HORARIA = os.environ.get("ZONA_HORARIA", "America/Argentina/Buenos_Aires")
+
+# Dirección principal (retiro de pedidos). Si el negocio tiene varias, usar SUCURSALES.
+DIRECCION_NEGOCIO = os.environ.get("DIRECCION_NEGOCIO", "")
+
+# Datos de cobro informados al cliente (ej. "*empresa.mp* - Juan Pérez").
+ALIAS_TRANSFERENCIA = os.environ.get("ALIAS_TRANSFERENCIA", "")
+
+
+def _parsear_sucursales(texto: str) -> list[dict]:
+    """SUCURSALES es un JSON con una lista de puntos de retiro/atención:
+    [{"id": "centro", "nombre": "Local Centro", "direccion": "...",
+      "alias": "...", "plantilla_wa": "trabajo_listo", "idioma": "es_AR"}]
+    Solo "id" es obligatorio. "alias" vacío → se usa ALIAS_TRANSFERENCIA.
+    "plantilla_wa" vacía → el aviso de trabajo listo sale como texto libre."""
+    import json
+    import logging
+    if not (texto or "").strip():
+        return []
+    try:
+        datos = json.loads(texto)
+    except json.JSONDecodeError as e:
+        logging.getLogger(__name__).error("SUCURSALES no es un JSON válido: %s", e)
+        return []
+    if not isinstance(datos, list):
+        return []
+    return [s for s in datos if isinstance(s, dict) and str(s.get("id") or "").strip()]
+
+
+SUCURSALES = _parsear_sucursales(os.environ.get("SUCURSALES", ""))
+
+
+def obtener_sucursal(sucursal_id: str) -> dict | None:
+    sid = (sucursal_id or "").strip().lower()
+    return next((s for s in SUCURSALES if str(s["id"]).strip().lower() == sid), None)
+
+
+def _seccion_identidad() -> str:
+    """Datos del negocio configurados, para el system prompt — así el bot los
+    conoce sin repetirlos en cada knowledge/*.md."""
+    lineas = []
+    if BOT_NOMBRE:
+        lineas.append(f"- Tu nombre (asistente): {BOT_NOMBRE}")
+    if NOMBRE_NEGOCIO and NOMBRE_NEGOCIO != "BridgeBot":
+        lineas.append(f"- Negocio: {NOMBRE_NEGOCIO}")
+    if DIRECCION_NEGOCIO:
+        lineas.append(f"- Dirección: {DIRECCION_NEGOCIO}")
+    for s in SUCURSALES:
+        partes = [s.get("nombre") or s["id"]]
+        if s.get("direccion"):
+            partes.append(s["direccion"])
+        lineas.append(f"- Sucursal: {' — '.join(partes)}")
+    if ALIAS_TRANSFERENCIA:
+        lineas.append(f"- Datos para transferencias: {ALIAS_TRANSFERENCIA}")
+    return "\n".join(lineas)
 
 # ─── PANEL DE CONFIGURACIÓN (overrides guardados en DB) ───────────────────────
 # Variables editables desde /dashboard sin pasar por Railway. El valor de arriba
@@ -57,6 +118,7 @@ async def recargar_configuracion():
     `config:*`) y actualiza las variables en memoria. Se llama al arrancar y cada
     vez que se guarda algo desde el panel — nunca desde el hot path por mensaje."""
     global SALUDO, ALIAS_TRANSFERENCIA, AUTO_RESPUESTA, NOMBRE_NEGOCIO, DASHBOARD_COLOR
+    global BOT_NOMBRE, DIRECCION_NEGOCIO, SUCURSALES
     from db import obtener_config_todas
     overrides = await obtener_config_todas()
 
@@ -70,6 +132,12 @@ async def recargar_configuracion():
         NOMBRE_NEGOCIO = overrides["config:NOMBRE_NEGOCIO"]
     if "config:DASHBOARD_COLOR" in overrides:
         DASHBOARD_COLOR = overrides["config:DASHBOARD_COLOR"]
+    if "config:BOT_NOMBRE" in overrides:
+        BOT_NOMBRE = overrides["config:BOT_NOMBRE"]
+    if "config:DIRECCION_NEGOCIO" in overrides:
+        DIRECCION_NEGOCIO = overrides["config:DIRECCION_NEGOCIO"]
+    if "config:SUCURSALES" in overrides:
+        SUCURSALES = _parsear_sucursales(overrides["config:SUCURSALES"])
 
 
 async def recargar_conocimiento():
@@ -226,6 +294,9 @@ def get_system_prompt(con_precios: bool = False, canal: str = "instagram",
     from precios import obtener as obtener_precios
     base = _PROMPT_BASE or _agente
     base += f"\n\n## Canal actual: {canal.upper()}"
+    identidad = _seccion_identidad()
+    if identidad:
+        base += f"\n\n## Identidad del negocio\n{identidad}"
     if _conocimiento:
         base += f"\n\n## Información de la empresa:\n{_conocimiento}"
     if WA_NUMERO_SOPORTE:
@@ -284,7 +355,7 @@ ODOO_LOGIN   = os.environ.get("ODOO_LOGIN", "")
 
 # Routing multi-company genérico: cualquier negocio con más de una empresa/responsable
 # en Odoo puede definir env vars ODOO_DESTINO_<CLAVE>="company_id:user_id" (ej.
-# ODOO_DESTINO_OFICINA="5:10") y referenciar <clave> desde el campo "odoo_destino" de
+# ODOO_DESTINO_VENTAS="5:10") y referenciar <clave> desde el campo "odoo_destino" de
 # cada área en knowledge/areas.json. Si no hay ninguna definida, se usa la empresa/
 # usuario por defecto (ver _resolver_destino en odoo_crm.py).
 ODOO_DESTINOS = {
@@ -292,6 +363,10 @@ ODOO_DESTINOS = {
     for k, v in os.environ.items()
     if k.startswith("ODOO_DESTINO_") and v
 }
+
+# Campo de sale.order con el saldo pendiente que se informa en "trabajo listo"
+# (suele ser un campo custom, ej. de Studio). Vacío → se informa amount_total.
+ODOO_CAMPO_SALDO = os.environ.get("ODOO_CAMPO_SALDO", "").strip()
 
 # Usuarios adicionales a notificar al crear un lead (IDs separados por coma, ej. "3,7")
 ODOO_NOTIFICAR_USUARIOS = [
@@ -307,19 +382,18 @@ DATABASE_URL = os.environ.get("DATABASE_URL", "")
 # Clave para endpoints que llaman servicios externos (ej: Odoo)
 BRIDGE_API_KEY = os.environ.get("BRIDGE_API_KEY", "")
 
-# Alias de transferencia bancaria informado en el mensaje de orden confirmada
-ALIAS_TRANSFERENCIA = os.environ.get("ALIAS_TRANSFERENCIA", "")
-
-# Plantillas de mensajes WA para notificaciones desde Odoo
-# Placeholders disponibles: {nombre}, {nro_orden}, {monto}, {empresa} (los últimos dos solo en orden confirmada)
-# orden confirmada se envía como plantilla de Meta ("presupuesto_2") — este texto es
-# solo el que queda registrado en el historial/chatter, debe reflejar el body aprobado.
+# Mensajes WA para notificaciones desde Odoo. Placeholders:
+#   {nombre} {nro_orden} {monto} {empresa} {direccion} {alias} {datos_pago}
+# {datos_pago} = "Alias : <alias>\nEnviar comprobante ... por favor.\n\n" si hay
+# alias configurado, o vacío si no — así el mensaje no queda con un alias en blanco.
+# Si se usa una plantilla de Meta (WA_PLANTILLA_ORDEN_CONFIRMADA / "plantilla_wa"
+# de la sucursal), este texto es solo el que queda registrado en el historial y el
+# chatter: debe reflejar el body aprobado en Meta.
 WA_MSG_ORDEN_CONFIRMADA = os.environ.get(
     "WA_MSG_ORDEN_CONFIRMADA",
     "Hola {nombre},\n\n"
     "Te enviamos el presupuesto solicitado, *{nro_orden}* de *{empresa}*, por un total de *{monto}*.\n\n"
-    "Alias :  *Gideas.oficina* - Clelia Fernández (oficina)\n\n"
-    "Enviar comprobante de la seña por favor.\n\n"
+    "{datos_pago}"
     "Gracias."
 )
 WA_MSG_TRABAJO_LISTO = os.environ.get(
@@ -327,11 +401,24 @@ WA_MSG_TRABAJO_LISTO = os.environ.get(
     "Hola {nombre} 👋 Tu pedido *#{nro_orden}* ya está listo. "
     "¡Podés pasar a retirarlo cuando quieras!"
 )
+WA_MSG_TRABAJO_LISTO_SUCURSAL = os.environ.get(
+    "WA_MSG_TRABAJO_LISTO_SUCURSAL",
+    "Hola {nombre},\n\n"
+    "Tu trabajo *{nro_orden}* ya está listo, podés pasar a retirarlo por {direccion}.\n\n"
+    "Saldo de *{monto}*.\n\n"
+    "{datos_pago}"
+    "Gracias."
+)
 
-# Nombres de las plantillas de Meta para "trabajo listo" según sucursal —
-# ajustar por env var si el nombre real aprobado difiere del default.
-WA_PLANTILLA_TRABAJO_LISTO_TALLER = os.environ.get("WA_PLANTILLA_TRABAJO_LISTO_TALLER", "trabajo_listo_taller")
-WA_PLANTILLA_TRABAJO_LISTO_OFICINA = os.environ.get("WA_PLANTILLA_TRABAJO_LISTO_OFICINA", "trabajo_listo")
+# Plantilla de Meta para "orden confirmada" (necesaria fuera de la ventana de 24hs).
+# Vacía → se envía WA_MSG_ORDEN_CONFIRMADA como texto libre. Parámetros que recibe,
+# en orden: nombre, nro_orden, empresa, símbolo de moneda, monto.
+WA_PLANTILLA_ORDEN_CONFIRMADA = os.environ.get("WA_PLANTILLA_ORDEN_CONFIRMADA", "")
+WA_PLANTILLA_IDIOMA = os.environ.get("WA_PLANTILLA_IDIOMA", "es_AR")
+
+
+def datos_pago(alias: str, texto_comprobante: str = "Enviar comprobante por favor.") -> str:
+    return f"Alias :   {alias}\n{texto_comprobante}\n\n" if alias else ""
 
 # ─── TELEGRAM (bot interno del equipo) ────────────────────────────────────────
 # Bot de uso interno (no atiende clientes): el comando /tarea crea un

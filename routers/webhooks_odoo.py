@@ -9,8 +9,7 @@ from fastapi import APIRouter, HTTPException, Request
 import odoo_crm
 import whatsapp
 from auth import verificar_api_key
-from config import (WA_MSG_ORDEN_CONFIRMADA, WA_MSG_TRABAJO_LISTO,
-                    WA_PLANTILLA_TRABAJO_LISTO_OFICINA, WA_PLANTILLA_TRABAJO_LISTO_TALLER)
+from config import WA_MSG_ORDEN_CONFIRMADA, WA_MSG_TRABAJO_LISTO
 from db import (actualizar_ultima_orden, buscar_cliente_odoo_por_id,
                 guardar_mensaje, obtener_canonical_id_wa)
 from utils import solo_digitos
@@ -95,7 +94,7 @@ async def _completar_desde_odoo(
     """Completa nro_orden/monto/access_url/saldo (y el partner_id del payload,
     in-place) buscando la orden por RPC si falta algo — el selector de campos
     del Webhook nativo de Odoo es limitado y no siempre trae todo lo necesario.
-    El saldo (x_studio_saldo) en particular NUNCA viene en el payload: vive en
+    El saldo (campo ODOO_CAMPO_SALDO) en particular NUNCA viene en el payload: vive en
     la sale.order, no en la project.task que dispara el webhook de "trabajo
     listo", así que si se pide (necesita_saldo) siempre se busca por RPC."""
     falta = (not nro_orden or nro_orden == "—" or not payload.get("partner_id")
@@ -113,7 +112,8 @@ async def _completar_desde_odoo(
             if necesita_access_url and not access_url:
                 access_url = orden.get("access_url") or ""
             if necesita_saldo:
-                saldo = orden.get("x_studio_saldo")
+                from config import ODOO_CAMPO_SALDO
+                saldo = orden.get(ODOO_CAMPO_SALDO) if ODOO_CAMPO_SALDO else orden.get("amount_total")
             if not payload.get("partner_id") and orden.get("partner_id"):
                 payload["partner_id"] = orden["partner_id"]
     return nro_orden, monto, access_url, saldo
@@ -230,20 +230,27 @@ async def webhook_orden_confirmada(request: Request):
         necesita_monto=True, necesita_access_url=True,
     )
 
-    from config import NOMBRE_NEGOCIO
+    import config as cfg
     monto_fmt = _formatear_monto(monto)
     moneda_simbolo, monto_numero = (monto_fmt[0], monto_fmt[1:]) if monto_fmt else ("$", "—")
     telefono, nombre = await _extraer_cliente(payload)
     nombre_corto = nombre.split()[0] if nombre else "te"
-    empresa = NOMBRE_NEGOCIO or "Grupo Ideas"
+    empresa = cfg.NOMBRE_NEGOCIO
     mensaje = WA_MSG_ORDEN_CONFIRMADA.format(
         nombre=nombre_corto, nro_orden=nro_orden, monto=monto_fmt or "—", empresa=empresa,
+        direccion=cfg.DIRECCION_NEGOCIO, alias=cfg.ALIAS_TRANSFERENCIA,
+        datos_pago=cfg.datos_pago(cfg.ALIAS_TRANSFERENCIA, "Enviar comprobante de la seña por favor."),
     )
 
+    nombre_plantilla = cfg.WA_PLANTILLA_ORDEN_CONFIRMADA
     enviado = await _notificar_orden(
         telefono, mensaje, order_id,
-        nota_exito=f"✅ WhatsApp enviado al cliente (plantilla presupuesto_2):\n{mensaje}",
-        plantilla=("presupuesto_2", "es_AR", [nombre_corto, nro_orden, empresa, moneda_simbolo, monto_numero]),
+        nota_exito=_nota_exito(nombre_plantilla, mensaje),
+        plantilla=(
+            (nombre_plantilla, cfg.WA_PLANTILLA_IDIOMA,
+             [nombre_corto, nro_orden, empresa, moneda_simbolo, monto_numero])
+            if nombre_plantilla else None
+        ),
         nro_orden=nro_orden if nro_orden != "—" else "",
     )
     return {"ok": enviado, "telefono": telefono, "orden": nro_orden}
@@ -279,14 +286,47 @@ async def webhook_trabajo_listo(request: Request):
     return {"ok": enviado, "telefono": telefono, "orden": nro_orden}
 
 
-async def _procesar_trabajo_listo_sucursal(
-    request: Request, nombre_plantilla: str, idioma: str, direccion: str, alias_texto: str,
-) -> dict:
-    """Común a los webhooks de trabajo-listo por sucursal (Taller/Oficina) —
-    cada sucursal tiene su propia plantilla de Meta, dirección y alias de cobro."""
+def _nota_exito(nombre_plantilla: str, mensaje: str) -> str:
+    detalle = f" (plantilla {nombre_plantilla})" if nombre_plantilla else ""
+    return f"✅ WhatsApp enviado al cliente{detalle}:\n{mensaje}"
+
+
+@router.post("/odoo/webhook/trabajo-listo-{sucursal_id}")
+async def webhook_trabajo_listo_sucursal(sucursal_id: str, request: Request):
+    """Trabajo listo para retirar en una sucursal configurada en SUCURSALES
+    (ej. /odoo/webhook/trabajo-listo-centro). Cada sucursal tiene su propia
+    dirección, alias de cobro y, opcionalmente, plantilla de Meta."""
     await verificar_api_key(request)
     payload = await request.json()
-    log.info("Odoo webhook trabajo-listo (%s) payload: %s", nombre_plantilla, payload)
+    log.info("Odoo webhook trabajo-listo (%s) payload: %s", sucursal_id, payload)
+
+    import config as cfg
+    sucursal = cfg.obtener_sucursal(sucursal_id)
+    if not sucursal:
+        # 200 igual: si no, Odoo reintenta el webhook indefinidamente.
+        log.error("Sucursal '%s' no configurada en SUCURSALES — no se envía WhatsApp", sucursal_id)
+        order_id = _resolver_order_id(payload)
+        if order_id:
+            await odoo_crm.registrar_nota_orden(
+                order_id,
+                f"⚠️ No se pudo enviar WhatsApp: la sucursal '{sucursal_id}' no está configurada en BridgeBot.",
+            )
+        return {"ok": False, "detalle": f"Sucursal '{sucursal_id}' no configurada"}
+
+    alias = sucursal.get("alias") or cfg.ALIAS_TRANSFERENCIA
+    return await _procesar_trabajo_listo_sucursal(
+        payload,
+        nombre_plantilla=sucursal.get("plantilla_wa") or "",
+        idioma=sucursal.get("idioma") or cfg.WA_PLANTILLA_IDIOMA,
+        direccion=sucursal.get("direccion") or cfg.DIRECCION_NEGOCIO,
+        alias=alias,
+    )
+
+
+async def _procesar_trabajo_listo_sucursal(
+    payload: dict, nombre_plantilla: str, idioma: str, direccion: str, alias: str,
+) -> dict:
+    import config as cfg
 
     sale_order = payload.get("sale_order_id")
     nro_orden = (
@@ -296,9 +336,9 @@ async def _procesar_trabajo_listo_sucursal(
     )
     order_id = _resolver_order_id(payload)
 
-    # El saldo (x_studio_saldo, suma de amount_residual de las facturas
-    # posteadas de la orden) vive en sale.order — la project.task que dispara
-    # este webhook no lo trae nunca, así que siempre se busca por RPC.
+    # El saldo (ODOO_CAMPO_SALDO, o amount_total si no está configurado) vive en
+    # sale.order — la project.task que dispara este webhook no lo trae nunca,
+    # así que siempre se busca por RPC.
     nro_orden, _, _, saldo = await _completar_desde_odoo(
         payload, order_id, nro_orden or "—", necesita_saldo=True,
     )
@@ -308,40 +348,23 @@ async def _procesar_trabajo_listo_sucursal(
     telefono, nombre = await _extraer_cliente(payload)
     nombre_corto = nombre.split()[0] if nombre else "te"
 
-    mensaje = (
-        f"Hola {nombre_corto},\n\n"
-        f"Tu trabajo *{nro_orden}* ya está listo, podés pasar a retirarlo por {direccion}.\n\n"
-        f"Saldo de *{moneda_simbolo}{monto_numero}*.\n\n"
-        f"Alias :   {alias_texto}\n"
-        "Enviar comprobante por favor.\n\n"
-        "Gracias."
+    mensaje = cfg.WA_MSG_TRABAJO_LISTO_SUCURSAL.format(
+        nombre=nombre_corto, nro_orden=nro_orden, direccion=direccion,
+        monto=f"{moneda_simbolo}{monto_numero}", empresa=cfg.NOMBRE_NEGOCIO,
+        alias=alias, datos_pago=cfg.datos_pago(alias),
     )
 
+    # Parámetros de la plantilla de Meta, en orden: nombre, nro_orden, monto, símbolo.
     enviado = await _notificar_orden(
         telefono, mensaje, order_id,
-        nota_exito=f"✅ WhatsApp enviado al cliente (plantilla {nombre_plantilla}):\n{mensaje}",
-        plantilla=(nombre_plantilla, idioma, [nombre_corto, nro_orden, monto_numero, moneda_simbolo]),
+        nota_exito=_nota_exito(nombre_plantilla, mensaje),
+        plantilla=(
+            (nombre_plantilla, idioma, [nombre_corto, nro_orden, monto_numero, moneda_simbolo])
+            if nombre_plantilla else None
+        ),
         nro_orden=nro_orden if nro_orden != "—" else "",
     )
     return {"ok": enviado, "telefono": telefono, "orden": nro_orden}
-
-
-@router.post("/odoo/webhook/trabajo-listo-taller")
-async def webhook_trabajo_listo_taller(request: Request):
-    """Trabajo listo para retirar en el Taller (16 de julio 980)."""
-    return await _procesar_trabajo_listo_sucursal(
-        request, WA_PLANTILLA_TRABAJO_LISTO_TALLER, "es_AR",
-        "16 de julio 980 (Taller)", "Vhbertoli.mp - Víctor Hugo Bertoli (taller)",
-    )
-
-
-@router.post("/odoo/webhook/trabajo-listo-oficina")
-async def webhook_trabajo_listo_oficina(request: Request):
-    """Trabajo listo para retirar en la Oficina (9 de julio 194)."""
-    return await _procesar_trabajo_listo_sucursal(
-        request, WA_PLANTILLA_TRABAJO_LISTO_OFICINA, "es_AR",
-        "9 de julio 194", "*Gideas.oficina* - Clelia Fernández (oficina)",
-    )
 
 
 @router.post("/odoo/enviar")

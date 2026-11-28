@@ -9,7 +9,7 @@ Cliente escribe DM en Instagram
         ↓
    Este servidor (FastAPI)
         ↓
-   Odoo Live Chat + AgenteCNC
+   Agente de IA (Claude) configurado por negocio
         ↓
    Respuesta al DM
 ```
