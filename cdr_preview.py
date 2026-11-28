@@ -1,4 +1,4 @@
-"""Miniaturas PNG de archivos CorelDRAW (.cdr) — exclusivo Grupo Ideas.
+"""Miniaturas PNG de archivos CorelDRAW (.cdr) y PDF — exclusivo Grupo Ideas.
 
 Funciones puras (sin I/O de red): reciben los bytes del archivo y devuelven
 el PNG listo para guardar en Odoo. El webhook que las usa está en
@@ -9,11 +9,13 @@ Formatos soportados:
     (metadata/thumbnails/thumbnail.bmp, previews/thumbnail.png, ...).
   - CDR viejo (hasta X3): contenedor RIFF con form type "CDRx"; la miniatura
     es el chunk DISP, un DIB (bitmap sin BITMAPFILEHEADER).
+  - PDF: se renderiza la primera página con pdfium.
 """
 
 import io
 import logging
 import struct
+import threading
 import zipfile
 from dataclasses import dataclass
 
@@ -30,6 +32,10 @@ ERROR = "error"
 MUY_GRANDE = "muy_grande"
 
 _ZIP_MAGIC = b"PK\x03\x04"
+_PDF_MAGIC = b"%PDF-"
+EXTENSIONES_SOPORTADAS = (".cdr", ".pdf")
+# pdfium no es thread-safe y el render corre en asyncio.to_thread
+_PDFIUM_LOCK = threading.Lock()
 _RUTAS_MINIATURA_ZIP = ("metadata/thumbnails/thumbnail.bmp", "previews/thumbnail.png")
 _EXT_IMAGEN = (".bmp", ".png", ".jpg", ".jpeg")
 _TAMANIOS_DIB_HEADER = (12, 40, 52, 56, 108, 124)
@@ -39,6 +45,7 @@ _TAMANIOS_DIB_HEADER = (12, 40, 52, 56, 108, 124)
 class ResultadoPreview:
     estado: str
     png: bytes | None = None
+    formato: str = ""
     detalle: str = ""
 
 
@@ -54,11 +61,21 @@ def _parece_cdr_zip(zf: zipfile.ZipFile) -> bool:
     return any(n.lower().startswith(("content/", "metadata/")) for n in zf.namelist())
 
 
-def detectar_formato(data: bytes, filename: str = "") -> str | None:
-    """Devuelve "zip" o "riff" si los bytes son un CDR, o None si no lo es.
+def _es_pdf(data: bytes) -> bool:
+    # La especificación PDF tolera bytes antes del header: se busca en el primer KB
+    return _PDF_MAGIC in data[:1024]
 
-    Si hay nombre de archivo, además debe terminar en .cdr."""
-    if filename and not filename.lower().endswith(".cdr"):
+
+def detectar_formato(data: bytes, filename: str = "") -> str | None:
+    """Devuelve "zip"/"riff" (CDR), "pdf", o None si no es un formato soportado.
+
+    Si hay nombre de archivo, la extensión tiene que coincidir con el contenido."""
+    ext = filename.lower().rsplit(".", 1)[-1] if "." in filename else ""
+    if filename and f".{ext}" not in EXTENSIONES_SOPORTADAS:
+        return None
+    if ext != "cdr" and _es_pdf(data):
+        return "pdf"
+    if ext == "pdf":
         return None
     if _es_riff_cdr(data):
         return "riff"
@@ -157,12 +174,34 @@ def miniatura_desde_riff(data: bytes) -> bytes | None:
     return _dib_a_bmp(disp)
 
 
+def miniatura_desde_pdf(data: bytes, max_lado: int = MAX_LADO_PREVIEW):
+    """Renderiza la primera página del PDF a una imagen PIL de hasta max_lado px."""
+    import pypdfium2 as pdfium
+
+    with _PDFIUM_LOCK:
+        pdf = pdfium.PdfDocument(data)
+        try:
+            if len(pdf) == 0:
+                return None
+            pagina = pdf[0]
+            try:
+                ancho, alto = pagina.get_size()
+                escala = max_lado / max(ancho, alto, 1)
+                return pagina.render(scale=escala, fill_color=(255, 255, 255, 255)).to_pil()
+            finally:
+                pagina.close()
+        finally:
+            pdf.close()
+
+
 # ─── Conversión a PNG ─────────────────────────────────────────────────────────
 
-def a_png(imagen: bytes, max_lado: int = MAX_LADO_PREVIEW) -> bytes:
+def a_png(imagen, max_lado: int = MAX_LADO_PREVIEW) -> bytes:
+    """imagen: bytes de un BMP/PNG/JPG o una imagen PIL ya abierta."""
     from PIL import Image
 
-    with Image.open(io.BytesIO(imagen)) as img:
+    abierta = imagen if isinstance(imagen, Image.Image) else Image.open(io.BytesIO(imagen))
+    with abierta as img:
         img.load()
         con_alfa = img.mode in ("RGBA", "LA", "PA") or "transparency" in img.info
         img = img.convert("RGBA" if con_alfa else "RGB")
@@ -181,10 +220,11 @@ def generar_preview(data: bytes, filename: str = "") -> ResultadoPreview:
     if not formato:
         return ResultadoPreview(NO_CDR)
     try:
-        miniatura = miniatura_desde_zip(data) if formato == "zip" else miniatura_desde_riff(data)
-        if not miniatura:
-            return ResultadoPreview(SIN_MINIATURA)
-        return ResultadoPreview(OK, png=a_png(miniatura))
+        extractor = {"zip": miniatura_desde_zip, "riff": miniatura_desde_riff, "pdf": miniatura_desde_pdf}[formato]
+        miniatura = extractor(data)
+        if miniatura is None:
+            return ResultadoPreview(SIN_MINIATURA, formato=formato)
+        return ResultadoPreview(OK, png=a_png(miniatura), formato=formato)
     except Exception as e:
-        log.warning("Error generando preview CDR (%s, %s): %s", formato, filename, e)
-        return ResultadoPreview(ERROR, detalle=str(e))
+        log.warning("Error generando preview (%s, %s): %s", formato, filename, e)
+        return ResultadoPreview(ERROR, detalle=str(e), formato=formato)

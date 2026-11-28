@@ -148,10 +148,36 @@ def test_riff_disp_corrupto_es_error_y_no_lanza():
 
 # ─── cdr_preview: no-CDR y límites ────────────────────────────────────────────
 
-def test_no_cdr():
-    assert cdr_preview.generar_preview(b"%PDF-1.7\n...", "plano.pdf").estado == cdr_preview.NO_CDR
+def _pdf(ancho=600, alto=300, color=(0, 120, 255)) -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", (ancho, alto), color).save(buf, format="PDF")
+    return buf.getvalue()
+
+
+def test_pdf_renderiza_primera_pagina():
+    r = cdr_preview.generar_preview(_pdf(), "plano.pdf")
+    assert r.estado == cdr_preview.OK and r.formato == "pdf"
+    img = _abrir_png(r.png)
+    assert max(img.size) == 512
+    assert img.size[0] > img.size[1]  # respeta la proporción apaisada
+    r_, g, b = img.getpixel((img.size[0] // 2, img.size[1] // 2))[:3]
+    assert b > 200 and r_ < 40
+
+
+def test_pdf_sin_filename_y_extension_mayuscula():
+    assert cdr_preview.generar_preview(_pdf()).estado == cdr_preview.OK
+    assert cdr_preview.generar_preview(_pdf(), "PLANO.PDF").estado == cdr_preview.OK
+
+
+def test_pdf_corrupto_es_error_y_no_lanza():
+    r = cdr_preview.generar_preview(b"%PDF-1.7\nbasura sin xref", "plano.pdf")
+    assert r.estado == cdr_preview.ERROR and r.formato == "pdf"
+
+
+def test_no_soportado():
     assert cdr_preview.generar_preview(_jpg(), "foto.jpg").estado == cdr_preview.NO_CDR
-    assert cdr_preview.generar_preview(b"%PDF-1.7\n...", "renombrado.cdr").estado == cdr_preview.NO_CDR
+    assert cdr_preview.generar_preview(_jpg(), "foto.pdf").estado == cdr_preview.NO_CDR
+    assert cdr_preview.generar_preview(_pdf(), "renombrado.cdr").estado == cdr_preview.NO_CDR
     # Un .cdr válido con otro nombre se ignora (se filtra por extensión)
     cdr = _zip({"metadata/thumbnails/thumbnail.bmp": _bmp()})
     assert cdr_preview.generar_preview(cdr, "logo.zip").estado == cdr_preview.NO_CDR
@@ -228,8 +254,24 @@ async def test_procesar_tarea_sin_miniatura_deja_nota():
     assert nota.call_args.args == ("project.task", 5, webhooks_cdr.NOTA_SIN_MINIATURA)
 
 
-async def test_procesar_tarea_no_cdr_no_descarga_ni_deja_nota():
-    m_info, m_leer, m_guardar, m_nota = _mocks(filename="plano.pdf")
+async def test_procesar_tarea_pdf_guarda_png():
+    m_info, m_leer, m_guardar, m_nota = _mocks(filename="plano.pdf", archivo=_pdf())
+    with m_info, m_leer, m_guardar as guardar, m_nota as nota:
+        assert await webhooks_cdr.procesar_tarea(8) == cdr_preview.OK
+    _abrir_png(base64.b64decode(guardar.call_args.args[1]))
+    assert not nota.called
+
+
+async def test_procesar_tarea_pdf_corrupto_deja_nota_pdf():
+    m_info, m_leer, m_guardar, m_nota = _mocks(filename="plano.pdf", archivo=b"%PDF-1.4\nroto")
+    with m_info, m_leer, m_guardar as guardar, m_nota as nota:
+        assert await webhooks_cdr.procesar_tarea(8) == cdr_preview.ERROR
+    assert not guardar.called
+    assert nota.call_args.args == ("project.task", 8, webhooks_cdr.NOTA_ERROR_PDF)
+
+
+async def test_procesar_tarea_no_soportado_no_descarga_ni_deja_nota():
+    m_info, m_leer, m_guardar, m_nota = _mocks(filename="foto.jpg")
     with m_info, m_leer as leer, m_guardar as guardar, m_nota as nota:
         assert await webhooks_cdr.procesar_tarea(5) == cdr_preview.NO_CDR
     assert not leer.called and not guardar.called and not nota.called

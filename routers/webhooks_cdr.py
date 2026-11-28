@@ -1,8 +1,8 @@
-"""Vista previa de archivos CorelDRAW en tareas de Odoo — exclusivo Grupo Ideas.
+"""Vista previa de archivos CorelDRAW y PDF en tareas de Odoo — exclusivo Grupo Ideas.
 
 Una automatización de Odoo (project.task, "Al actualizar" x_studio_archivo)
 llama a /odoo/webhook/cdr-preview. El bot lee el archivo por RPC, extrae la
-miniatura embebida en el .cdr y la guarda como PNG en x_studio_preview.
+miniatura embebida en el .cdr (o renderiza la 1ª página del PDF) y la guarda como PNG en x_studio_preview.
 
 Igual que los demás webhooks de Odoo: siempre responde 200 (Odoo reintenta si
 no) y los errores quedan como nota interna en el chatter de la tarea."""
@@ -24,6 +24,8 @@ router = APIRouter()
 MODELO = "project.task"
 NOTA_SIN_MINIATURA = "No se pudo generar la vista previa del archivo .cdr (el archivo no incluye miniatura)."
 NOTA_ERROR = "No se pudo generar la vista previa del archivo .cdr (el archivo está dañado o no se pudo leer)."
+NOTA_ERROR_PDF = ("No se pudo generar la vista previa del archivo PDF "
+                  "(el archivo está dañado, protegido con contraseña o no tiene páginas).")
 
 # Estados extra del procesamiento (además de los de cdr_preview)
 SIN_ARCHIVO = "sin_archivo"
@@ -43,8 +45,8 @@ async def procesar_tarea(task_id: int) -> str:
     Nunca lanza: un archivo corrupto o un error de Odoo no puede tirar el servicio."""
     try:
         filename, tamanio = await odoo_crm.info_archivo_tarea(task_id)
-        if filename and not filename.lower().endswith(".cdr"):
-            log.info("CDR preview: tarea %s — %r no es .cdr, se ignora", task_id, filename)
+        if filename and not filename.lower().endswith(cdr_preview.EXTENSIONES_SOPORTADAS):
+            log.info("CDR preview: tarea %s — %r no es .cdr ni .pdf, se ignora", task_id, filename)
             return cdr_preview.NO_CDR
         if tamanio and tamanio > cdr_preview.MAX_BYTES_ARCHIVO:
             log.warning("CDR preview: tarea %s — archivo de %s bytes supera el límite, se ignora", task_id, tamanio)
@@ -73,7 +75,9 @@ async def procesar_tarea(task_id: int) -> str:
     if resultado.estado == cdr_preview.OK:
         png_b64 = base64.b64encode(resultado.png).decode("ascii")
         return cdr_preview.OK if await odoo_crm.guardar_preview_tarea(task_id, png_b64) else ERROR_ODOO
-    if resultado.estado == cdr_preview.SIN_MINIATURA:
+    if resultado.formato == "pdf" and resultado.estado in (cdr_preview.SIN_MINIATURA, cdr_preview.ERROR):
+        await odoo_crm.registrar_nota_interna(MODELO, task_id, NOTA_ERROR_PDF)
+    elif resultado.estado == cdr_preview.SIN_MINIATURA:
         await odoo_crm.registrar_nota_interna(MODELO, task_id, NOTA_SIN_MINIATURA)
     elif resultado.estado == cdr_preview.ERROR:
         await odoo_crm.registrar_nota_interna(MODELO, task_id, NOTA_ERROR)
