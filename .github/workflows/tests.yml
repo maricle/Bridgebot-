@@ -14,6 +14,21 @@ jobs:
   test:
     runs-on: ubuntu-latest
 
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: bridgebot
+          POSTGRES_PASSWORD: bridgebot
+          POSTGRES_DB: bridgebot_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
     steps:
       - uses: actions/checkout@v4
 
@@ -34,9 +49,7 @@ jobs:
           WA_ACCESS_TOKEN: test_wa_token
           WA_PHONE_ID: "123456789"
           ANTHROPIC_API_KEY: test_anthropic_key
-          TURSO_URL: ""
-          TURSO_TOKEN: ""
-          DB_PATH: /tmp/bridgebot_test.db
+          DATABASE_URL: postgresql://bridgebot:bridgebot@localhost:5432/bridgebot_test
           MODO_DEV: "true"
           SKIP_FIRMA: "true"
         run: pytest -v --tb=short

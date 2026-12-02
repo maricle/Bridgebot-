@@ -27,6 +27,13 @@ ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
 AUTO_RESPUESTA = os.environ.get("AUTO_RESPUESTA", "false").lower() == "true"
 EXCLUIR_BOT    = {u.strip() for u in os.environ.get("EXCLUIR_BOT", "").split(",") if u.strip()}
 
+# Pausa global del bot conversacional (IG/WA): el mensaje del cliente se sigue
+# guardando en el historial, pero no se manda ninguna respuesta (ni saludo, ni
+# Claude, ni confirmación de archivo) ni se analiza para crear leads. No afecta
+# a los webhooks de Odoo (routers/webhooks_odoo.py) — esos siguen enviando
+# normalmente (ej. avisos de trabajo listo).
+BOT_PAUSADO = os.environ.get("BOT_PAUSADO", "false").lower() == "true"
+
 # ─── MODO DEV ─────────────────────────────────────────────────────────────────
 # Bloquea efectos externos reales (envío de WhatsApp y creación de leads en Odoo)
 # para poder probar el flujo de conversación sin impactar producción.
@@ -42,7 +49,7 @@ DASHBOARD_COLOR  = os.environ.get("DASHBOARD_COLOR", "#4f46e5")
 # ─── PANEL DE CONFIGURACIÓN (overrides guardados en DB) ───────────────────────
 # Variables editables desde /dashboard sin pasar por Railway. El valor de arriba
 # (env var) es el default; si hay un override guardado desde el panel, gana ese.
-KNOWLEDGE_ARCHIVOS = ["agente.md", "conocimiento.md", "areas.json", "precios.md"]
+KNOWLEDGE_ARCHIVOS = ["agente.md", "conocimiento.md", "01_reglas_comerciales.md", "areas.json", "precios.md"]
 
 
 async def recargar_configuracion():
@@ -77,7 +84,10 @@ async def recargar_conocimiento():
     _agente = agente_ov if agente_ov is not None else _leer_archivo("agente.md")
 
     conocimiento_ov = await obtener_config("knowledge:conocimiento.md")
-    _conocimiento = conocimiento_ov if conocimiento_ov is not None else _leer_conocimiento_base()
+    conocimiento_base = conocimiento_ov if conocimiento_ov is not None else _leer_archivo("conocimiento.md")
+    reglas_ov = await obtener_config("knowledge:01_reglas_comerciales.md")
+    reglas = reglas_ov if reglas_ov is not None else _leer_archivo("01_reglas_comerciales.md")
+    _conocimiento = "\n\n---\n\n".join(p for p in [conocimiento_base, reglas] if p)
 
     areas_ov = await obtener_config("knowledge:areas.json")
     if areas_ov is not None:
@@ -106,7 +116,6 @@ async def obtener_knowledge_efectivo() -> dict[str, str]:
         override = await obtener_config(f"knowledge:{nombre}")
         resultado[nombre] = override if override is not None else _leer_archivo(nombre)
     return resultado
-
 
 def _leer_archivo(nombre: str) -> str:
     base_dir = os.path.dirname(os.path.abspath(__file__))
@@ -271,9 +280,8 @@ ODOO_NOTIFICAR_USUARIOS = [
 ]
 
 # ─── BASE DE DATOS ────────────────────────────────────────────────────────────
-TURSO_URL   = os.environ.get("TURSO_URL", "").replace("libsql://", "https://")
-TURSO_TOKEN = os.environ.get("TURSO_TOKEN", "")
-DB_PATH     = os.environ.get("DB_PATH", "/app/bridgebot.db")
+# Local: docker-compose.yml. Producción (Railway): la inyecta el plugin de Postgres.
+DATABASE_URL = os.environ.get("DATABASE_URL", "")
 
 # ─── API EXTERNA ──────────────────────────────────────────────────────────────
 # Clave para endpoints que llaman servicios externos (ej: Odoo)
@@ -294,3 +302,4 @@ WA_MSG_TRABAJO_LISTO = os.environ.get(
     "Hola {nombre} 👋 Tu pedido *#{nro_orden}* ya está listo. "
     "¡Podés pasar a retirarlo cuando quieras!"
 )
+
