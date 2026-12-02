@@ -29,3 +29,23 @@ def test_resolver_destino_odoo_default():
 
 def test_resolver_destino_odoo_sin_areas():
     assert config.resolver_destino_odoo([]) == "default"
+
+
+def test_comprar_placas_no_activa_el_flujo_de_corte():
+    # "placa" era keyword de corte_cnc: un pedido de placas terminaba en el flujo de corte.
+    assert config.detectar_areas("quiero 6 placas de mdf crudo") == ["placas"]
+
+
+def test_placas_cargan_la_lista_de_precios_sin_preguntar_precio():
+    assert config.area_incluye_precios(config.detectar_areas("necesito placas de osb"))
+
+
+def test_areas_a_medida_se_derivan():
+    derivables = {a["id"] for a in config.areas_a_derivar()}
+    assert {"corte_cnc", "laqueado", "pinturas", "carteleria", "grabado_laser", "impresion_3d"} <= derivables
+    assert "placas" not in derivables and "muebles" not in derivables
+
+
+def test_keywords_por_palabra_completa():
+    # "placa" no debe matchear "placard" (puertas de placard → laqueado, no placas).
+    assert config.detectar_areas("quiero laquear unas puertas de placard") == ["laqueado"]

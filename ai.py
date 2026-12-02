@@ -6,8 +6,8 @@ import re
 import httpx
 
 from config import (ANTHROPIC_API_KEY, MOTIVOS_DERIVACION, PALABRAS_PRECIO,
-                    area_bloquea_precios, detectar_areas, get_system_prompt,
-                    resolver_destino_odoo)
+                    area_bloquea_precios, area_incluye_precios, detectar_areas,
+                    get_system_prompt, resolver_destino_odoo)
 from db import (buscar_cliente_odoo_por_telefono, buscar_usuario_por_telefono,
                 cerrar_conversacion, completar_derivacion, crear_derivacion,
                 guardar_datos_cliente, guardar_lead,
@@ -305,7 +305,7 @@ async def generar_respuesta(user_id: str, mensaje: str, canal: str = "instagram"
     messages = historial + [{"role": "user", "content": mensaje}]
 
     areas         = detectar_areas(mensaje)
-    con_precios   = _pide_precio(mensaje) and not area_bloquea_precios(areas)
+    con_precios   = (_pide_precio(mensaje) or area_incluye_precios(areas)) and not area_bloquea_precios(areas)
     consulta_orden = _consulta_estado_orden(mensaje)
     system        = get_system_prompt(con_precios=con_precios, canal=canal, areas_detectadas=areas)
 

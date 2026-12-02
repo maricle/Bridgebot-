@@ -194,13 +194,26 @@ def areas_categorias() -> dict[str, list[str]]:
     return {a["nombre"]: a.get("keywords", []) for a in _AREAS.values()}
 
 
+def _contiene_keyword(texto: str, keyword: str) -> bool:
+    """Match por palabra completa: "placa" no matchea "placard" ni "mesa" a "mesada".
+    Las variantes (singular/plural) se listan como keywords separadas."""
+    import re
+    return re.search(rf"(?<!\w){re.escape(keyword.lower())}(?!\w)", texto) is not None
+
+
 def detectar_areas(mensaje: str) -> list[str]:
     """Devuelve los ids de área cuyas keywords aparecen en el mensaje."""
     texto = mensaje.lower()
     return [
         area_id for area_id, area in _AREAS.items()
-        if any(kw in texto for kw in area.get("keywords", []))
+        if any(_contiene_keyword(texto, kw) for kw in area.get("keywords", []))
     ]
+
+
+def area_incluye_precios(areas_detectadas: list[str]) -> bool:
+    """True si alguna área detectada está marcada "incluir_precios": el bot vende
+    con precio de lista y tiene que poder informarlo sin que el cliente pregunte."""
+    return any(_AREAS.get(area_id, {}).get("incluir_precios") for area_id in areas_detectadas)
 
 
 def area_bloquea_precios(areas_detectadas: list[str]) -> bool:

@@ -1,28 +1,60 @@
 {
   "areas": [
     {
-      "id": "productos_web",
-      "nombre": "Productos de catálogo (panel calado, decoración MDF, muebles)",
-      "keywords": ["panel calado", "medallero", "decoracion", "decoración", "casita de mascota", "casita para mascota", "mueble", "muebles"],
-      "instrucciones": "1. Confirmá qué producto quiere.\n2. Informá el precio si lo tenés.\n3. Preguntá de a una: cantidad, medidas, terminación, retiro o envío."
+      "id": "placas",
+      "nombre": "Venta de placas de MDF y OSB",
+      "keywords": ["mdf", "osb", "placa", "placas", "fibrofacil", "fibrofácil", "fondo blanco", "trupan"],
+      "incluir_precios": true,
+      "instrucciones": "Se venden placas enteras con precio de lista. Preguntá de a una:\n1. Qué placa: material (MDF u OSB), espesor y color. Si no aclara, el MDF por defecto es crudo de 18mm: confirmalo.\n2. Cantidad de placas.\n3. Retiro en el local o envío. Si lleva 5 placas o más, avisale que el flete es gratis.\nSi la placa que pide no está en la lista de precios, derivá.\nSi además quiere cortarla, laquearla o fabricar algo con ella, eso lo cotiza el equipo: juntá los datos de esa parte y derivá."
     },
     {
-      "id": "placas_mdf",
-      "nombre": "Venta de placas MDF por unidad",
-      "keywords": ["mdf crudo", "mdf blanco", "fondo blanco", "placa cruda", "placas de mdf", "placa de mdf"],
-      "instrucciones": "Vendemos placas completas de MDF en medida estándar 1.83 x 2.75m: MDF Crudo 18mm, MDF Blanco 18mm, Fondo Blanco 5.5mm (ver lista de precios). Preguntá de a una: cuál de las tres, cantidad de placas, retiro o envío. Si pide 5 placas o más, avisale que el flete es gratis."
+      "id": "muebles",
+      "nombre": "Muebles y productos de catálogo (panel calado, medallero, casita de mascota)",
+      "keywords": ["panel calado", "medallero", "decoracion", "decoración", "casita de mascota", "casita para mascota", "mueble", "muebles", "biblioteca", "biombo", "mesa"],
+      "incluir_precios": true,
+      "instrucciones": "Si el mueble o producto figura con precio en la lista, vendelo como una placa: confirmá el modelo, informá el precio, preguntá cantidad y retiro o envío.\nSi no figura con precio o lo quiere a medida (otras medidas, otro material o terminación), es un pedido a medida: preguntá de a una qué mueble es, medidas aproximadas, material o terminación y si tiene diseño o foto de referencia, y después derivá."
     },
     {
       "id": "corte_cnc",
-      "nombre": "Corte CNC y fabricación a medida",
-      "keywords": ["corte cnc", "cnc", "mecanizado", "ranurado", "ranurada", "placa", "fabricacion a medida", "fabricación a medida"],
-      "instrucciones": "Preguntá de a una, en orden:\n1. ¿Qué tipo de pieza o producto necesitás?\n2. Material — por defecto MDF 18mm. Si no menciona otro, confirmá: \"¿Trabajamos con MDF 18mm?\"\n3. Medidas aproximadas\n4. Cantidad de unidades\n5. ¿Tenés archivo de corte? (DXF, SVG, AI, etc.)\n6. ¿Solo corte o también laqueado?\n7. ¿Para cuándo lo necesitás?"
+      "nombre": "Corte CNC, ranurado y fabricación a medida",
+      "keywords": ["corte cnc", "cnc", "router", "mecanizado", "ranurado", "ranurada", "a medida", "cortar", "corte de placa", "corte de placas"],
+      "derivar": true,
+      "instrucciones": "Preguntá de a una, en orden:\n1. Qué pieza o producto necesita.\n2. Material: por defecto MDF 18mm. Si no menciona otro, confirmá: \"¿Trabajamos con MDF 18mm?\"\n3. Medidas aproximadas.\n4. Cantidad de unidades.\n5. Si tiene archivo de corte (DXF, DWG, PDF vectorial o SVG).\n6. Si es solo corte o también laqueado."
     },
     {
       "id": "laqueado",
       "nombre": "Laqueado poliuretánico",
-      "keywords": ["laqueado", "laqueo", "lacar", "barniz"],
-      "instrucciones": "1. ¿Qué pieza es?\n2. Material\n3. Medidas\n4. Cantidad de piezas\n5. Terminación: mate, satinado o brillante\n6. Color"
+      "keywords": ["laqueado", "laqueo", "lacar", "laquear", "barniz"],
+      "derivar": true,
+      "instrucciones": "Preguntá de a una:\n1. Qué pieza es.\n2. Material.\n3. Medidas.\n4. Cantidad de piezas.\n5. Terminación: mate, satinado o brillante.\n6. Color."
+    },
+    {
+      "id": "pinturas",
+      "nombre": "Pinturas",
+      "keywords": ["pintura", "pinturas", "fondo poliuretanico", "fondo poliuretánico", "incoloro", "esmalte", "acabado"],
+      "derivar": true,
+      "instrucciones": "Preguntá qué pintura busca (tipo, color o terminación) y qué cantidad, y después derivá."
+    },
+    {
+      "id": "carteleria",
+      "nombre": "Cartelería en acrílico",
+      "keywords": ["cartel", "carteles", "carteleria", "cartelería", "acrilico", "acrílico", "letras corporeas", "letras corpóreas"],
+      "derivar": true,
+      "instrucciones": "Preguntá de a una: qué cartel necesita, medidas aproximadas, si tiene el diseño o logo, y cantidad. Después derivá."
+    },
+    {
+      "id": "grabado_laser",
+      "nombre": "Grabado láser",
+      "keywords": ["laser", "láser", "grabado", "grabar"],
+      "derivar": true,
+      "instrucciones": "Preguntá de a una: qué quiere grabar, sobre qué material, medidas y cantidad, y si tiene el diseño. Después derivá."
+    },
+    {
+      "id": "impresion_3d",
+      "nombre": "Impresiones 3D",
+      "keywords": ["3d", "impresion 3d", "impresión 3d", "impresora 3d"],
+      "derivar": true,
+      "instrucciones": "Preguntá de a una: qué pieza necesita, medidas aproximadas, cantidad y si tiene el archivo (STL u otro). Después derivá."
     }
   ]
 }
