@@ -616,7 +616,14 @@ def _palabras_producto(texto: str) -> list[str]:
 _PALABRAS_GENERICAS = {"de", "del", "la", "el", "en", "con", "x", "placa", "placas", "unidad", "unidades"}
 
 
-async def _buscar_producto(client, uid, nombre: str) -> int | None:
+async def _buscar_producto(client, uid, nombre: str, codigo: str = "") -> int | None:
+    """Primero por código interno (default_code, el que figura en la lista de
+    precios del knowledge), que es exacto; si no hay código, por palabras del nombre."""
+    if codigo:
+        ids = await _execute_kw(client, uid, "product.product", "search",
+                                [[["default_code", "=", codigo], ["sale_ok", "=", True]]], {"limit": 1})
+        if ids:
+            return ids[0]
     palabras = _palabras_producto(nombre)
     if not palabras:
         return None
@@ -667,7 +674,7 @@ async def crear_orden_venta(nombre_cliente: str, telefono: str, items: list[dict
                             partner_id: int | None = None) -> tuple[int, str] | None:
     """Crea una cotización (sale.order en borrador) con el pedido que tomó el bot.
 
-    items: [{"producto": str, "cantidad": float, "precio_unitario": float | None}].
+    items: [{"producto": str, "codigo": str | None, "cantidad": float, "precio_unitario": float | None}].
     Los productos que se encuentran en Odoo van como línea con su precio de Odoo;
     los que no, como línea de nota para que el vendedor los complete. El precio que
     informó el bot queda en el chatter para comparar. Devuelve (id, número) o None."""
@@ -695,7 +702,7 @@ async def crear_orden_venta(nombre_cliente: str, telefono: str, items: list[dict
                        if isinstance(precio, (int, float)) and precio else "")
                     + "</li>"
                 )
-                producto_id = await _buscar_producto(client, uid, producto)
+                producto_id = await _buscar_producto(client, uid, producto, str(item.get("codigo") or "").strip())
                 if producto_id:
                     lineas.append((0, 0, {"product_id": producto_id, "product_uom_qty": cantidad}))
                 else:

@@ -150,3 +150,11 @@ async def test_crear_orden_venta_en_modo_dev_no_toca_odoo(monkeypatch):
     with patch("odoo_crm._execute_kw", new=AsyncMock()) as rpc:
         assert await odoo_crm.crear_orden_venta("Juan", "123", []) is None
     rpc.assert_not_called()
+
+
+async def test_buscar_producto_prioriza_el_codigo():
+    async def rpc(client, uid, model, method, args, kwargs=None):
+        return [4639] if ["default_code", "=", "20838"] in args[0] else []
+    with patch("odoo_crm._execute_kw", new=rpc):
+        assert await odoo_crm._buscar_producto(None, 1, "MDF Blanco 18mm", "20838") == 4639
+        assert await odoo_crm._buscar_producto(None, 1, "MDF Blanco 18mm", "") is None

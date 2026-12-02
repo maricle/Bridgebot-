@@ -262,6 +262,7 @@ válido, sin explicaciones, con este formato:
   "email": "email del cliente o null",
   "items": [
     {"producto": "nombre del producto tal como figura en la lista de precios",
+     "codigo": "el código que figura entre paréntesis como (cód. XXX) junto a ese producto en la lista de precios, o null",
      "cantidad": número,
      "precio_unitario": número con el precio por unidad que le informó el bot, o null}
   ],
