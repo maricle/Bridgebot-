@@ -66,16 +66,37 @@ async def test_pedido_cerrado_deriva_apaga_el_bot_y_crea_la_orden():
     assert await db.obtener_ultima_orden(tel) == 77
 
 
-async def test_pedido_sin_odoo_queda_derivado_con_aviso():
+async def test_pedido_a_medida_no_crea_orden_y_deriva_con_lead():
     tel = _tel()
     previas = set(asyncio.all_tasks())
-    with patch("ai._llamar_claude", new=AsyncMock(side_effect=[CIERRE, "no es json"])), \
-         patch("odoo_crm.crear_orden_venta", new=AsyncMock(return_value=None)):
-        await ai.generar_respuesta(tel, "confirmo", canal="whatsapp")
+    pedido = json.dumps({"confirmado": True, "a_medida": True,
+                         "items": [{"producto": "Vestidor", "codigo": "#4623", "cantidad": 1}],
+                         "resumen": "Vestidor a medida 2 x 1,7 m."})
+    with patch("ai._llamar_claude", new=AsyncMock(side_effect=[CIERRE, pedido, "Vestidor a medida."])),          patch("odoo_crm.crear_orden_venta", new=AsyncMock()) as orden,          patch("odoo_crm.crear_lead", new=AsyncMock(return_value=88)):
+        await ai.generar_respuesta(tel, "sí, que me contacten", canal="whatsapp")
         await _esperar_tareas(previas)
+    orden.assert_not_called()
     derivacion = await db.derivacion_abierta(tel)
-    assert derivacion["motivo"] == "pedido"
-    assert "no se creó orden" in derivacion["resumen"]
+    assert derivacion["motivo"] == "a_medida"
+    assert derivacion["odoo_lead_id"] == 88
+    assert await db.usuario_pausado(tel) is True
+
+
+async def test_nombre_sin_codigo_se_resuelve_con_el_catalogo():
+    import catalogo
+    tel = _tel()
+    previas = set(asyncio.all_tasks())
+    catalogo._productos = [{"id": 4667, "nombre": "MDF GRAFITO 18 MM 1830 X 2750", "precio": 144730.0,
+                            "iva": 21.0, "categoria": "MDF y Materiales"}]
+    pedido = json.dumps({"confirmado": True, "a_medida": False,
+                         "items": [{"producto": "MDF Grafito 18 mm", "codigo": None, "cantidad": 2}]})
+    try:
+        with patch("ai._llamar_claude", new=AsyncMock(side_effect=[CIERRE, pedido])),              patch("odoo_crm.crear_orden_venta", new=AsyncMock(return_value=(9, "S00009"))) as orden:
+            await ai.generar_respuesta(tel, "confirmo", canal="whatsapp")
+            await _esperar_tareas(previas)
+    finally:
+        catalogo._productos = []
+    assert orden.call_args.args[2][0]["codigo"] == "#4667"
 
 
 async def test_aviso_de_contacto_apaga_el_bot():
@@ -165,11 +186,11 @@ async def test_sin_confirmacion_no_crea_orden():
     previas = set(asyncio.all_tasks())
     pedido = json.dumps({"confirmado": False, "items": [{"producto": "MDF", "codigo": "#1", "cantidad": 1}],
                          "resumen": "Consultó precio."})
-    with patch("ai._llamar_claude", new=AsyncMock(side_effect=[CIERRE, pedido])),          patch("odoo_crm.crear_orden_venta", new=AsyncMock()) as orden:
+    with patch("ai._llamar_claude", new=AsyncMock(side_effect=[CIERRE, pedido, "Consultó precio."])),          patch("odoo_crm.crear_orden_venta", new=AsyncMock()) as orden,          patch("odoo_crm.crear_lead", new=AsyncMock(return_value=0)):
         await ai.generar_respuesta(tel, "cuánto sale?", canal="whatsapp")
         await _esperar_tareas(previas)
     orden.assert_not_called()
-    assert "no confirmó" in (await db.derivacion_abierta(tel))["resumen"]
+    assert (await db.derivacion_abierta(tel))["motivo"] == "contacto"
 
 
 async def test_orden_sin_productos_identificados_no_se_crea(monkeypatch):

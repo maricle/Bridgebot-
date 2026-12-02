@@ -759,12 +759,13 @@ async def crear_derivacion(user_id: str, canal: str, motivo: str) -> tuple[int, 
 
 
 async def completar_derivacion(derivacion_id: int, resumen: str = "", odoo_lead_id: int = 0,
-                               odoo_orden_id: int = 0, odoo_orden_nro: str = ""):
+                               odoo_orden_id: int = 0, odoo_orden_nro: str = "", motivo: str = ""):
+    """motivo vacío deja el que tenía (se corrige, p. ej., un "pedido" que resultó a medida)."""
     await _run(
         """UPDATE derivaciones SET resumen = ?, odoo_lead_id = ?, odoo_orden_id = ?,
-                  odoo_orden_nro = ?, actualizado_en = now()
+                  odoo_orden_nro = ?, motivo = COALESCE(NULLIF(?, ''), motivo), actualizado_en = now()
            WHERE id = ?""",
-        (resumen, odoo_lead_id, odoo_orden_id, odoo_orden_nro, derivacion_id),
+        (resumen, odoo_lead_id, odoo_orden_id, odoo_orden_nro, motivo, derivacion_id),
     )
 
 

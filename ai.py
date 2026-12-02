@@ -259,6 +259,7 @@ Analizá esta conversación en la que el cliente confirmó un pedido. Respondé 
 válido, sin explicaciones, con este formato:
 {
   "confirmado": true/false,
+  "a_medida": true/false,
   "nombre": "nombre y apellido o empresa del cliente, o null",
   "email": "email del cliente o null",
   "items": [
@@ -277,6 +278,13 @@ Incluí solo los productos que el cliente confirmó, con la última cantidad aco
    afirmativamente ("sí", "dale", "confirmo", "correcto"...). Consultar precios no es confirmar.
 2. El cliente aceptó que el equipo lo contacte para coordinar el pago y dio su nombre (o ya se conocía).
 Si falta cualquiera de las dos, "confirmado" es false.
+
+"a_medida" es true si el cliente pide algo fabricado o modificado a medida (otras medidas, diseño,
+material o terminación distintos de los de la lista), aunque exista un producto con nombre parecido
+en la lista de precios. En ese caso no hay venta con precio de lista.
+
+Para "codigo", buscá el producto en la lista de precios de abajo y copiá su código. Si el producto
+no está en esa lista, poné null.
 """
 
 
@@ -302,11 +310,26 @@ async def _registrar_pedido(derivacion_id: int, user_id: str, canonical_id: str,
         conversacion = "\n".join(
             f"{'Cliente' if m['role'] == 'user' else 'Bot'}: {m['content']}" for m in historial[-20:]
         )
+        import catalogo
+        lista = catalogo.texto_lista()
         datos = _parsear_json(await _llamar_claude(
             messages=[{"role": "user", "content": conversacion}],
-            system=PEDIDO_PROMPT, max_tokens=600,
+            system=PEDIDO_PROMPT + (f"\n\n## Lista de precios\n{lista}" if lista else ""), max_tokens=600,
         )) or {}
+
+        if datos.get("a_medida") or not datos.get("confirmado"):
+            # A medida → presupuesto del equipo (lead). Sin confirmación → solo contacto.
+            # En ningún caso se crea una orden de venta.
+            motivo = "a_medida" if datos.get("a_medida") else "contacto"
+            log.info("Pedido sin orden — derivacion=%s motivo=%s", derivacion_id, motivo)
+            await _completar_derivacion(derivacion_id, user_id, canonical_id, canal, motivo, historial)
+            return
+
         items = [i for i in (datos.get("items") or []) if isinstance(i, dict)]
+        if catalogo.productos():
+            for item in items:
+                if not catalogo.codigo_valido(str(item.get("codigo") or "")):
+                    item["codigo"] = catalogo.buscar_codigo(str(item.get("producto") or ""))
         nombre = datos.get("nombre") or datos_cliente.get("nombre") or ""
         email = datos.get("email") or datos_cliente.get("email") or ""
         telefono = datos_cliente.get("telefono") or (canonical_id if canal == "whatsapp" else "")
@@ -320,9 +343,8 @@ async def _registrar_pedido(derivacion_id: int, user_id: str, canonical_id: str,
         partner_odoo = int(odoo_match["odoo_id"]) if odoo_match and odoo_match.get("odoo_id") else None
 
         order_id, nro = 0, ""
-        if not datos.get("confirmado") or not items:
-            # Sin confirmación explícita no hay orden: el operador sigue la conversación.
-            resumen = f"{resumen} (El cliente no confirmó el pedido: no se creó orden en Odoo.)"
+        if not items:
+            resumen = f"{resumen} (No se identificaron productos: no se creó orden en Odoo.)"
         else:
             from odoo_crm import crear_orden_venta
             orden = await crear_orden_venta(
@@ -389,7 +411,7 @@ async def _completar_derivacion(derivacion_id: int, user_id: str, canonical_id: 
         # Registrar el lead local evita que la extracción automática cree otro
         # para la misma conversación (tiene_lead_activo).
         await guardar_lead(canonical_id, descripcion, canal, odoo_id)
-        await completar_derivacion(derivacion_id, resumen=resumen, odoo_lead_id=odoo_id)
+        await completar_derivacion(derivacion_id, resumen=resumen, odoo_lead_id=odoo_id, motivo=motivo)
         log.info("Derivación %s completada — canonical=%s motivo=%s lead=%s",
                  derivacion_id, canonical_id, motivo, odoo_id)
     except Exception as e:

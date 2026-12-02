@@ -88,3 +88,31 @@ async def sincronizar() -> int | None:
     await guardar_config(_CACHE_KEY, json.dumps(nuevos, ensure_ascii=False))
     log.info("Catálogo de Odoo sincronizado: %d productos", len(nuevos))
     return len(nuevos)
+
+
+def _normalizar(texto: str) -> list[str]:
+    import re
+    import unicodedata
+    texto = unicodedata.normalize("NFKD", texto.lower())
+    texto = "".join(c for c in texto if not unicodedata.combining(c))
+    texto = re.sub(r"(\d+)\s*(mm|cm|m)\b", r"\1\2", texto)
+    return [p for p in re.split(r"[^\w.,]+", texto) if p]
+
+
+def buscar_codigo(nombre: str) -> str:
+    """Código "#id" del producto del catálogo que corresponde a ese nombre, o "" si
+    no hay exactamente uno. Busca solo entre los productos que ve el bot, así que no
+    puede elegir algo fuera de la lista de precios."""
+    palabras = _normalizar(nombre)
+    if not palabras:
+        return ""
+    exactos = [p for p in _productos if _normalizar(p["nombre"]) == palabras]
+    if len(exactos) == 1:
+        return f"#{exactos[0]['id']}"
+    candidatos = [p for p in _productos
+                  if all(w in _normalizar(p["nombre"]) for w in palabras)]
+    return f"#{candidatos[0]['id']}" if len(candidatos) == 1 else ""
+
+
+def codigo_valido(codigo: str) -> bool:
+    return any(f"#{p['id']}" == codigo for p in _productos)
