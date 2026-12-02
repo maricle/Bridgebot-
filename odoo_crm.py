@@ -606,28 +606,17 @@ async def crear_lead(nombre_cliente: str, telefono: str, descripcion: str,
 
 # ─── ÓRDENES DE VENTA (pedidos que toma el bot) ───────────────────────────────
 
-def _palabras_producto(texto: str) -> list[str]:
-    """Palabras significativas del nombre de un producto, para buscarlo en Odoo
-    sin depender del orden exacto ("MDF crudo 18 mm" ~ "MDF Crudo 18mm")."""
-    texto = re.sub(r"(\d+)\s*(mm|cm|m)\b", r"\1\2", texto.lower())
-    return [p for p in re.split(r"[^\w,.]+", texto) if len(p) > 1 and p not in _PALABRAS_GENERICAS]
-
-
-_PALABRAS_GENERICAS = {"de", "del", "la", "el", "en", "con", "x", "placa", "placas", "unidad", "unidades"}
-
-
 async def _buscar_producto(client, uid, nombre: str, codigo: str = "") -> int | None:
-    """Primero por código interno (default_code, el que figura en la lista de
-    precios del knowledge), que es exacto; si no hay código, por palabras del nombre."""
-    if codigo:
-        ids = await _execute_kw(client, uid, "product.product", "search",
-                                [[["default_code", "=", codigo], ["sale_ok", "=", True]]], {"limit": 1})
-        if ids:
-            return ids[0]
-    palabras = _palabras_producto(nombre)
-    if not palabras:
+    """Solo por código exacto: "#<id>" (catálogo de Odoo del prompt) o la referencia
+    interna (default_code). Sin código no se adivina por nombre: un producto mal
+    elegido es peor que una línea para completar."""
+    codigo = (codigo or "").strip()
+    if not codigo:
         return None
-    dominio = [["sale_ok", "=", True]] + [["name", "ilike", p] for p in palabras]
+    if codigo.startswith("#") and codigo[1:].isdigit():
+        dominio = [["id", "=", int(codigo[1:])], ["sale_ok", "=", True]]
+    else:
+        dominio = [["default_code", "=", codigo], ["sale_ok", "=", True]]
     ids = await _execute_kw(client, uid, "product.product", "search", [dominio], {"limit": 1})
     return ids[0] if ids else None
 
@@ -685,7 +674,6 @@ async def crear_orden_venta(nombre_cliente: str, telefono: str, items: list[dict
     import html as _html
     try:
         async with _sesion() as (client, uid):
-            partner = partner_id or await _buscar_o_crear_partner(client, uid, nombre_cliente, telefono, email)
             lineas, informado = [], []
             for item in items:
                 producto = str(item.get("producto") or "").strip()
@@ -710,6 +698,10 @@ async def crear_orden_venta(nombre_cliente: str, telefono: str, items: list[dict
                         "display_type": "line_note",
                         "name": f"{producto} × {cantidad:g} — no se encontró el producto en Odoo, completar",
                     }))
+            if not any("product_id" in l[2] for l in lineas):
+                log.warning("Orden no creada: ningún producto del pedido se identificó en Odoo (%s)", telefono)
+                return None
+            partner = partner_id or await _buscar_o_crear_partner(client, uid, nombre_cliente, telefono, email)
             vals: dict = {"partner_id": partner, "order_line": lineas}
             if ODOO_VENDEDOR_ID:
                 vals["user_id"] = ODOO_VENDEDOR_ID
@@ -745,3 +737,81 @@ async def crear_orden_venta(nombre_cliente: str, telefono: str, items: list[dict
     except Exception as e:
         log.error("Error creando orden de venta en Odoo: %s", e)
         return None
+
+
+# ─── CATÁLOGO (productos con precio que ve el bot) ────────────────────────────
+
+_CODIGO_EN_NOMBRE = re.compile(r"^\s*\[[^\]]*\]\s*")
+
+
+async def _ids_categorias_web(client, uid, nombres: list[str]) -> list[int]:
+    if not nombres:
+        return []
+    cats = await _execute_kw(client, uid, "product.public.category", "search_read",
+                             [[]], {"fields": ["id", "name", "display_name"]})
+    buscados = {n.strip().lower() for n in nombres}
+    return [c["id"] for c in cats
+            if (c.get("name") or "").lower() in buscados or (c.get("display_name") or "").lower() in buscados]
+
+
+async def leer_catalogo(cfg: dict) -> list[dict] | None:
+    """Productos vendibles con precio según la configuración "catalogo_odoo" del
+    knowledge. Devuelve [{id, nombre, codigo, precio (sin IVA), iva (%), categoria}]
+    o None si Odoo no responde."""
+    iva_defecto = float(cfg.get("iva_por_defecto", 21) or 0)
+    precio_minimo = float(cfg.get("precio_minimo", 100) or 0)
+    try:
+        async with _sesion() as (client, uid):
+            dominio: list = [["sale_ok", "=", True]]
+            if cfg.get("solo_publicados", True):
+                dominio.append(["is_published", "=", True])
+            incluir = await _ids_categorias_web(client, uid, cfg.get("categorias_web") or [])
+            if cfg.get("categorias_web") and not incluir:
+                log.warning("Catálogo: ninguna categoría web coincide con %s", cfg.get("categorias_web"))
+                return []
+            if incluir:
+                dominio.append(["public_categ_ids", "child_of", incluir])
+            excluir = await _ids_categorias_web(client, uid, cfg.get("excluir_categorias_web") or [])
+            if excluir:
+                dominio.append(["public_categ_ids", "not in", excluir])
+
+            filas = await _execute_kw(client, uid, "product.product", "search_read", [dominio], {
+                "fields": ["id", "display_name", "default_code", "lst_price", "taxes_id", "public_categ_ids"],
+                "limit": 2000,
+            })
+            impuestos = {t["id"]: t for t in await _execute_kw(
+                client, uid, "account.tax", "search_read", [[["type_tax_use", "=", "sale"]]],
+                {"fields": ["id", "amount", "amount_type", "price_include"]},
+            )}
+            cats = {c["id"]: c["name"] for c in await _execute_kw(
+                client, uid, "product.public.category", "search_read", [[]], {"fields": ["id", "name"]},
+            )}
+    except _OdooNoDisponible:
+        log.warning("Odoo no disponible — catálogo no actualizado")
+        return None
+    except Exception as e:
+        log.error("Error leyendo el catálogo de Odoo: %s", e)
+        return None
+
+    productos = []
+    for f in filas:
+        precio = float(f.get("lst_price") or 0)
+        if precio < precio_minimo:
+            continue
+        taxes = [impuestos[t] for t in f.get("taxes_id") or [] if t in impuestos]
+        if any(t.get("price_include") for t in taxes):
+            iva = 0.0  # el precio de lista ya incluye el impuesto
+        elif taxes:
+            iva = sum(float(t["amount"]) for t in taxes if t.get("amount_type") == "percent")
+        else:
+            iva = iva_defecto
+        categorias = [cats[c] for c in f.get("public_categ_ids") or [] if c in cats]
+        productos.append({
+            "id": f["id"],
+            "nombre": _CODIGO_EN_NOMBRE.sub("", f.get("display_name") or "").strip(),
+            "codigo": f.get("default_code") or "",
+            "precio": precio,
+            "iva": iva,
+            "categoria": categorias[0] if categorias else "Otros",
+        })
+    return productos

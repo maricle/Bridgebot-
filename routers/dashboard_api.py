@@ -161,7 +161,34 @@ async def guardar_knowledge(archivo: str, request: Request):
         await cargar_precios()
     else:
         await _config.recargar_conocimiento()
+        if archivo == "areas.json":
+            # Puede haber cambiado la configuración "catalogo_odoo".
+            import catalogo
+            await catalogo.sincronizar()
     return {"ok": True}
+
+
+# ─── CATÁLOGO DE ODOO ─────────────────────────────────────────────────────────
+
+@router.get("/catalogo")
+async def ver_catalogo(request: Request):
+    """Los productos con precio que ve el bot (configuración "catalogo_odoo" de areas.json)."""
+    await verificar_api_key(request)
+    import catalogo
+    return {
+        "configuracion": catalogo.configuracion(),
+        "productos": [{**p, "precio_final": catalogo.precio_final(p)} for p in catalogo.productos()],
+    }
+
+
+@router.post("/catalogo/sincronizar")
+async def sincronizar_catalogo(request: Request):
+    await verificar_api_key(request)
+    import catalogo
+    cantidad = await catalogo.sincronizar()
+    if cantidad is None:
+        raise HTTPException(status_code=502, detail="Odoo no respondió; se mantiene el catálogo anterior")
+    return {"ok": True, "productos": cantidad}
 
 
 @router.get("/analytics")

@@ -44,8 +44,8 @@ async def test_pedido_cerrado_deriva_apaga_el_bot_y_crea_la_orden():
     tel = _tel()
     previas = set(asyncio.all_tasks())
     pedido = json.dumps({
-        "nombre": "Juan Pérez", "email": None,
-        "items": [{"producto": "MDF Crudo 18mm", "cantidad": 5, "precio_unitario": 78099}],
+        "confirmado": True, "nombre": "Juan Pérez", "email": None,
+        "items": [{"producto": "MDF Crudo 18mm", "codigo": "#4640", "cantidad": 5, "precio_unitario": 92565}],
         "entrega": "retiro", "resumen": "5 placas de MDF crudo 18mm.",
     })
     with patch("ai._llamar_claude", new=AsyncMock(side_effect=[CIERRE, pedido])), \
@@ -75,7 +75,7 @@ async def test_pedido_sin_odoo_queda_derivado_con_aviso():
         await _esperar_tareas(previas)
     derivacion = await db.derivacion_abierta(tel)
     assert derivacion["motivo"] == "pedido"
-    assert "cargarla a mano" in derivacion["resumen"]
+    assert "no se creó orden" in derivacion["resumen"]
 
 
 async def test_aviso_de_contacto_apaga_el_bot():
@@ -103,7 +103,7 @@ class _OdooFalso:
             return [{"id": 9, "phone": "+54 9 379 412-3456"}]
         if model == "product.product":
             dominio = args[0]
-            return [101] if ["name", "ilike", "crudo"] in dominio else []
+            return [101] if ["id", "=", 101] in dominio else []
         if model == "sale.order" and method == "create":
             return 55
         if model == "sale.order" and method == "read":
@@ -128,7 +128,7 @@ async def test_crear_orden_venta_arma_lineas_y_actividad(monkeypatch):
     with patch("odoo_crm._execute_kw", new=falso), patch("odoo_crm._sesion", new=lambda: _SesionFalsa()):
         resultado = await odoo_crm.crear_orden_venta(
             "Juan", "5493794123456",
-            [{"producto": "MDF crudo 18 mm", "cantidad": 5, "precio_unitario": 78099},
+            [{"producto": "MDF crudo 18 mm", "codigo": "#101", "cantidad": 5, "precio_unitario": 78099},
              {"producto": "Mueble fantasía", "cantidad": 1}],
             resumen="5 placas",
         )
@@ -158,3 +158,24 @@ async def test_buscar_producto_prioriza_el_codigo():
     with patch("odoo_crm._execute_kw", new=rpc):
         assert await odoo_crm._buscar_producto(None, 1, "MDF Blanco 18mm", "20838") == 4639
         assert await odoo_crm._buscar_producto(None, 1, "MDF Blanco 18mm", "") is None
+
+
+async def test_sin_confirmacion_no_crea_orden():
+    tel = _tel()
+    previas = set(asyncio.all_tasks())
+    pedido = json.dumps({"confirmado": False, "items": [{"producto": "MDF", "codigo": "#1", "cantidad": 1}],
+                         "resumen": "Consultó precio."})
+    with patch("ai._llamar_claude", new=AsyncMock(side_effect=[CIERRE, pedido])),          patch("odoo_crm.crear_orden_venta", new=AsyncMock()) as orden:
+        await ai.generar_respuesta(tel, "cuánto sale?", canal="whatsapp")
+        await _esperar_tareas(previas)
+    orden.assert_not_called()
+    assert "no confirmó" in (await db.derivacion_abierta(tel))["resumen"]
+
+
+async def test_orden_sin_productos_identificados_no_se_crea(monkeypatch):
+    monkeypatch.setattr(odoo_crm, "MODO_DEV", False)
+    falso = _OdooFalso()
+    with patch("odoo_crm._execute_kw", new=falso), patch("odoo_crm._sesion", new=lambda: _SesionFalsa()):
+        assert await odoo_crm.crear_orden_venta("Juan", "5493794123456",
+                                                [{"producto": "Algo raro", "cantidad": 1}]) is None
+    assert not any(m == "sale.order" for m, *_ in falso.llamadas)

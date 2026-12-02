@@ -258,11 +258,12 @@ PEDIDO_PROMPT = """
 Analizá esta conversación en la que el cliente confirmó un pedido. Respondé SOLO con un JSON
 válido, sin explicaciones, con este formato:
 {
+  "confirmado": true/false,
   "nombre": "nombre y apellido o empresa del cliente, o null",
   "email": "email del cliente o null",
   "items": [
     {"producto": "nombre del producto tal como figura en la lista de precios",
-     "codigo": "el código que figura entre paréntesis como (cód. XXX) junto a ese producto en la lista de precios, o null",
+     "codigo": "el código que figura como (cód. ...) junto a ese producto en la lista de precios, tal cual (ej. \"#4639\" o \"20838\"), o null",
      "cantidad": número,
      "precio_unitario": número con el precio por unidad que le informó el bot, o null}
   ],
@@ -270,6 +271,12 @@ válido, sin explicaciones, con este formato:
   "resumen": "2 o 3 oraciones para el vendedor: qué pidió, entrega y lo que falte coordinar"
 }
 Incluí solo los productos que el cliente confirmó, con la última cantidad acordada.
+
+"confirmado" es true SOLO si se cumplen las dos condiciones:
+1. El bot mostró un resumen del pedido (productos, cantidades y total) y el cliente respondió
+   afirmativamente ("sí", "dale", "confirmo", "correcto"...). Consultar precios no es confirmar.
+2. El cliente aceptó que el equipo lo contacte para coordinar el pago y dio su nombre (o ya se conocía).
+Si falta cualquiera de las dos, "confirmado" es false.
 """
 
 
@@ -312,17 +319,23 @@ async def _registrar_pedido(derivacion_id: int, user_id: str, canonical_id: str,
         odoo_match = await buscar_cliente_odoo_por_telefono(telefono) if telefono else None
         partner_odoo = int(odoo_match["odoo_id"]) if odoo_match and odoo_match.get("odoo_id") else None
 
-        from odoo_crm import crear_orden_venta
-        orden = await crear_orden_venta(
-            nombre, telefono, items, resumen=resumen, canal=canal,
-            historial=historial, email=email, partner_id=partner_odoo,
-        )
-        order_id, nro = orden or (0, "")
-        if order_id:
-            # Los mensajes siguientes del cliente van al chatter de esta orden.
-            await actualizar_ultima_orden(canonical_id, order_id, nro)
+        order_id, nro = 0, ""
+        if not datos.get("confirmado") or not items:
+            # Sin confirmación explícita no hay orden: el operador sigue la conversación.
+            resumen = f"{resumen} (El cliente no confirmó el pedido: no se creó orden en Odoo.)"
         else:
-            resumen = f"{resumen} (No se pudo crear la orden en Odoo: cargarla a mano.)"
+            from odoo_crm import crear_orden_venta
+            orden = await crear_orden_venta(
+                nombre, telefono, items, resumen=resumen, canal=canal,
+                historial=historial, email=email, partner_id=partner_odoo,
+            )
+            order_id, nro = orden or (0, "")
+            if order_id:
+                # Los mensajes siguientes del cliente van al chatter de esta orden.
+                await actualizar_ultima_orden(canonical_id, order_id, nro)
+            else:
+                resumen = (f"{resumen} (No se creó la orden en Odoo: los productos no se identificaron "
+                           "o Odoo no respondió. Presupuestar a mano.)")
         # Evita que la extracción automática cree además un lead por el mismo pedido.
         await guardar_lead(canonical_id, resumen, canal, 0)
         await completar_derivacion(derivacion_id, resumen=resumen,

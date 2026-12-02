@@ -32,9 +32,12 @@ async def lifespan(app: FastAPI):
     await _config.recargar_configuracion()
     await _config.recargar_conocimiento()
     await cargar_precios()
+    import catalogo
+    await catalogo.cargar_cache()
     t1 = asyncio.create_task(_refresh_precios_loop())
     t2 = asyncio.create_task(_sync_clientes_loop())
     t3 = asyncio.create_task(_sync_tareas_loop())
+    t4 = asyncio.create_task(_sync_catalogo_loop())
     modo = "AUTO_RESPUESTA" if _config.AUTO_RESPUESTA else "CLAUDE"
     log.info("BridgeBot v5 iniciado — modo: %s", modo)
     log.info("Claude configurado: %s", "SI" if ANTHROPIC_API_KEY else "NO")
@@ -42,6 +45,7 @@ async def lifespan(app: FastAPI):
     t1.cancel()
     t2.cancel()
     t3.cancel()
+    t4.cancel()
     await cerrar_pool()
 
 
@@ -77,6 +81,17 @@ async def _sync_tareas_loop():
         tareas = await sincronizar_tareas()
         if tareas:
             await upsert_tareas_odoo(tareas)
+        await asyncio.sleep(1800)  # repetir cada 30 min
+
+
+async def _sync_catalogo_loop():
+    import catalogo
+    await asyncio.sleep(30)
+    while True:
+        try:
+            await catalogo.sincronizar()
+        except Exception as e:
+            log.exception("Error sincronizando el catálogo de Odoo: %s", e)
         await asyncio.sleep(1800)  # repetir cada 30 min
 
 

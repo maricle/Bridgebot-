@@ -328,10 +328,15 @@ def get_system_prompt(con_precios: bool = False, canal: str = "instagram",
                 nombre = _ARCHIVOS.get(archivo_id, {}).get("nombre", archivo_id)
                 base += f"\n\n## Flujo de atención — {nombre}:\n{contenido}"
 
-    if con_precios:
+    # Con catálogo de Odoo configurado la lista va siempre (el bot tiene que saber qué
+    # productos existen aunque no pregunten el precio); precios.md queda para reglas.
+    import catalogo
+    lista_odoo = catalogo.texto_lista()
+    if lista_odoo or con_precios:
         precios = obtener_precios()
-        if precios:
-            base += f"\n\n## Lista de precios:\n{precios}"
+        partes = [t for t in (lista_odoo, precios) if t]
+        if partes:
+            base += "\n\n## Lista de precios:\n" + "\n\n".join(partes)
     base += _seccion_derivacion()
     return base
 
