@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
+from routers import coexistencia
 from routers import dashboard_api
 from routers import debug as debug_router
 from routers import webhooks_meta
@@ -85,3 +86,4 @@ app.include_router(debug_router.router)
 app.include_router(webhooks_odoo.router)
 app.include_router(webhooks_meta.router)
 app.include_router(dashboard_api.router)
+app.include_router(coexistencia.router)
