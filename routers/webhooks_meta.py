@@ -5,6 +5,7 @@ negocio (conversación real con clientes en vivo)."""
 import asyncio
 import json
 import logging
+import os
 from collections import defaultdict
 
 import httpx
@@ -250,9 +251,31 @@ async def verificar_webhook_wa(request: Request):
     raise HTTPException(status_code=403, detail="Token incorrecto")
 
 
+async def _reenviar_webhook_wa(cuerpo: bytes, firma: str) -> None:
+    """Reenvía el webhook de WhatsApp tal cual llegó (mismo cuerpo y misma firma
+    de Meta) a otro receptor, p. ej. el módulo WhatsApp de Odoo, para que siga
+    recibiendo mensajes aunque Meta apunte el número a BridgeBot. Nunca debe
+    frenar el flujo del bot."""
+    destino = os.getenv("WA_WEBHOOK_REENVIO_URL", "").strip()
+    if not destino:
+        return
+    headers = {"Content-Type": "application/json"}
+    if firma:
+        headers["X-Hub-Signature-256"] = firma
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            r = await client.post(destino, content=cuerpo, headers=headers)
+        if r.status_code >= 400:
+            log.warning("Reenvío WA a %s respondió %s: %s", destino, r.status_code, r.text[:200])
+    except Exception as e:
+        log.warning("Reenvío WA a %s falló: %s", destino, e)
+
+
 @router.post("/webhook/whatsapp")
 async def recibir_whatsapp(request: Request):
-    data = await request.json()
+    cuerpo = await request.body()
+    asyncio.create_task(_reenviar_webhook_wa(cuerpo, request.headers.get("X-Hub-Signature-256", "")))
+    data = json.loads(cuerpo or b"{}")
     log.info("WA webhook recibido: %s", str(data)[:200])
     asyncio.create_task(procesar_whatsapp(data))
     return Response(status_code=200)
