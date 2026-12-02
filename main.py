@@ -30,6 +30,13 @@ async def lifespan(app: FastAPI):
     from db import cerrar_pool, init_db
     from precios import cargar as cargar_precios
     await init_db()
+    from db import unificar_duplicados_whatsapp
+    try:
+        unidas = await unificar_duplicados_whatsapp()
+        if unidas:
+            log.info("Conversaciones de WhatsApp duplicadas unificadas: %d", unidas)
+    except Exception:
+        log.exception("No se pudieron unificar las conversaciones duplicadas")
     await _config.recargar_configuracion()
     await _config.recargar_conocimiento()
     await cargar_precios()

@@ -329,26 +329,37 @@ async def vincular_usuario(user_id: str, canonical_id: str):
     log.info("Usuario %s vinculado a canonical %s", user_id, canonical_id)
 
 
+_TABLAS_POR_CLIENTE = ("historial", "archivos", "derivaciones", "leads")
+
+# Ids de WhatsApp de todas las tablas, no solo de `usuarios`: hay conversaciones
+# guardadas sin fila en `usuarios` (ej. notificaciones de Odoo de antes de
+# normalizar el teléfono, guardadas como "54379..." sin el 9).
+_IDS_NUMERICOS = " UNION ".join(
+    f"SELECT ig_user_id FROM {t} WHERE ig_user_id ~ '^[0-9]{{10,13}}$'"
+    for t in ("usuarios",) + _TABLAS_POR_CLIENTE
+)
+
+
 async def detectar_duplicados_telefono() -> list[list[dict]]:
-    """Agrupa usuarios de WhatsApp cuyo número (últimos 10 dígitos) coincide
-    pero con ig_user_id distinto — señal de que es la misma persona guardada
-    con formato de teléfono distinto (con/sin código de país, etc.)."""
+    """Agrupa las conversaciones de WhatsApp del mismo número (últimos 10 dígitos)
+    guardadas con ig_user_id distinto — la misma persona con el teléfono en otro
+    formato (con/sin 9, con/sin código de país, etc.)."""
     grupos = await _query(
-        """SELECT right(ig_user_id, 10) as sufijo
-           FROM usuarios
-           WHERE canal = 'whatsapp' AND length(ig_user_id) >= 10
-           GROUP BY sufijo
-           HAVING COUNT(*) > 1"""
+        f"""SELECT right(ig_user_id, 10) as sufijo
+            FROM ({_IDS_NUMERICOS}) ids
+            GROUP BY sufijo
+            HAVING COUNT(*) > 1"""
     )
     resultado = []
     for g in grupos:
         filas = await _query(
-            """SELECT u.ig_user_id, u.nombre, u.telefono,
-                      (SELECT COUNT(*) FROM historial h WHERE h.ig_user_id = u.ig_user_id) as mensajes,
-                      (SELECT MAX(creado_en) FROM historial h WHERE h.ig_user_id = u.ig_user_id) as ultimo_mensaje
-               FROM usuarios u
-               WHERE u.canal = 'whatsapp' AND right(u.ig_user_id, 10) = ?
-               ORDER BY mensajes DESC""",
+            f"""SELECT ids.ig_user_id, u.nombre, u.telefono,
+                      (SELECT COUNT(*) FROM historial h WHERE h.ig_user_id = ids.ig_user_id) as mensajes,
+                      (SELECT MAX(creado_en) FROM historial h WHERE h.ig_user_id = ids.ig_user_id) as ultimo_mensaje
+                FROM ({_IDS_NUMERICOS}) ids
+                LEFT JOIN usuarios u ON u.ig_user_id = ids.ig_user_id
+                WHERE right(ids.ig_user_id, 10) = ?
+                ORDER BY mensajes DESC""",
             (g["sufijo"],),
         )
         resultado.append(filas)
@@ -356,31 +367,48 @@ async def detectar_duplicados_telefono() -> list[list[dict]]:
 
 
 async def unificar_clientes(primario: str, duplicado: str):
-    """Mueve todo el historial y archivos de `duplicado` a `primario`, completa
-    los datos que falten en `primario` con los de `duplicado`, y borra el
-    registro duplicado. Usar cuando dos ig_user_id son en realidad el mismo
-    número de teléfono guardado con formato distinto."""
+    """Mueve todo el historial, archivos, derivaciones y leads de `duplicado` a
+    `primario`, completa los datos que falten en `primario` con los de
+    `duplicado`, y borra el registro duplicado. Usar cuando dos ig_user_id son
+    en realidad el mismo número de teléfono guardado con formato distinto."""
     if primario == duplicado:
         return
-    await _run("UPDATE historial SET ig_user_id = ? WHERE ig_user_id = ?", (primario, duplicado))
-    await _run("UPDATE archivos  SET ig_user_id = ? WHERE ig_user_id = ?", (primario, duplicado))
-    await _run("UPDATE derivaciones SET ig_user_id = ? WHERE ig_user_id = ?", (primario, duplicado))
+    for tabla in _TABLAS_POR_CLIENTE:
+        await _run(f"UPDATE {tabla} SET ig_user_id = ? WHERE ig_user_id = ?", (primario, duplicado))
+    await _run("UPDATE usuarios SET canonical_id = ? WHERE canonical_id = ?", (primario, duplicado))
 
-    filas_dup = await _query("SELECT nombre, telefono, email FROM usuarios WHERE ig_user_id = ?", (duplicado,))
-    filas_base = await _query("SELECT nombre, telefono, email FROM usuarios WHERE ig_user_id = ?", (primario,))
-    if filas_dup:
-        dup, base = filas_dup[0], (filas_base[0] if filas_base else {})
+    filas_dup = await _query("SELECT * FROM usuarios WHERE ig_user_id = ?", (duplicado,))
+    filas_base = await _query("SELECT * FROM usuarios WHERE ig_user_id = ?", (primario,))
+    if filas_dup and not filas_base:
+        # El principal no tenía ficha: la del duplicado pasa a ser la suya.
+        await _run("UPDATE usuarios SET ig_user_id = ? WHERE ig_user_id = ?", (primario, duplicado))
+    elif filas_dup:
+        dup, base = filas_dup[0], filas_base[0]
         sets, vals = [], []
-        for campo in ("nombre", "telefono", "email"):
+        for campo in ("nombre", "telefono", "email", "ultima_orden_id", "ultima_orden_nro"):
             if not base.get(campo) and dup.get(campo):
                 sets.append(f"{campo} = ?")
                 vals.append(dup[campo])
         if sets:
             vals.append(primario)
             await _run(f"UPDATE usuarios SET {', '.join(sets)} WHERE ig_user_id = ?", tuple(vals))
-
-    await _run("DELETE FROM usuarios WHERE ig_user_id = ?", (duplicado,))
+        await _run("DELETE FROM usuarios WHERE ig_user_id = ?", (duplicado,))
     log.info("Clientes unificados: %s -> %s", duplicado, primario)
+
+
+async def unificar_duplicados_whatsapp() -> int:
+    """Une automáticamente las conversaciones de WhatsApp guardadas con el número
+    en un formato distinto al que usa Meta (ej. "543794579133" sin el 9) a la del
+    número normalizado ("5493794579133"). Devuelve cuántas unió."""
+    filas = await _query(f"SELECT DISTINCT ig_user_id FROM ({_IDS_NUMERICOS}) ids")
+    unidas = 0
+    for fila in filas:
+        actual = fila["ig_user_id"]
+        normalizado = id_whatsapp(actual)
+        if normalizado and normalizado != actual:
+            await unificar_clientes(normalizado, actual)
+            unidas += 1
+    return unidas
 
 
 async def guardar_datos_cliente(user_id: str, nombre: str = "", telefono: str = "", email: str = ""):
