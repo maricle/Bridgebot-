@@ -17,25 +17,8 @@ Correo: ventas@grupoideasgs.com
 - Diseño gráfico
 
 # ─── ENTREGAS ────────────────────────────────────────────────────────────────
-- Formosa: retiro en oficina o taller
-- Corrientes y Resistencia: se coordina con el cliente (consultar disponibilidad)
+- Formosa: retiro en oficina o taller, según disponibilidad
+- Corrientes y Resistencia: se coordina la entrega con el cliente (consultar disponibilidad)
 
-# ─── CONDICIONES COMERCIALES ─────────────────────────────────────────────────
-- Seña del 50% para iniciar cualquier trabajo
-- Pago: alias gideas.oficina (Clelia Fernandez) o vhbertoli.mp (Victor Bertoli)
-- Siempre pedir comprobante de pago
-- Precios sin IVA — agregar 21% a consumidores finales
-- Clientes gremio: tienen lista de precios especial (verificar en sistema)
-
-# ─── PREGUNTAS FRECUENTES ─────────────────────────────────────────────────────
-P: ¿Hacen envíos?
-R: Sí, coordinamos entregas en Corrientes y Resistencia. En Formosa podés retirar en oficina o taller.
-
-P: ¿Cuánto tarda un trabajo?
-R: Depende del tipo de trabajo. Consultá con el equipo para confirmar el plazo exacto.
-
-P: ¿Cómo pago?
-R: Por transferencia — alias gideas.oficina o vhbertoli.mp. Se requiere el 50% de seña para iniciar.
-
-P: ¿Trabajan con empresas/gremios?
-R: Sí, tenemos lista de precios especial para clientes gremio. Consultá con el equipo.
+(Condiciones comerciales completas — seña, pago, IVA, gremio, tiempos de entrega, requisitos
+técnicos — en 01_reglas_comerciales.md, siempre disponible en este mismo prompt.)

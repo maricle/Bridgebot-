@@ -194,18 +194,90 @@ def areas_categorias() -> dict[str, list[str]]:
     return {a["nombre"]: a.get("keywords", []) for a in _AREAS.values()}
 
 
+def _contiene_keyword(texto: str, keyword: str) -> bool:
+    """Match por palabra completa, aceptando el plural: "placa" matchea "placas"
+    pero no "placard"; "led" no matchea "Ledesma" ni "tela" a "Estela"."""
+    import re
+    return re.search(rf"(?<!\w){re.escape(keyword.lower())}(?:s|es)?(?!\w)", texto) is not None
+
+
 def detectar_areas(mensaje: str) -> list[str]:
     """Devuelve los ids de área cuyas keywords aparecen en el mensaje."""
     texto = mensaje.lower()
     return [
         area_id for area_id, area in _AREAS.items()
-        if any(kw in texto for kw in area.get("keywords", []))
+        if any(_contiene_keyword(texto, kw) for kw in area.get("keywords", []))
     ]
+
+
+def area_incluye_precios(areas_detectadas: list[str]) -> bool:
+    """True si alguna área detectada está marcada "incluir_precios": el bot vende
+    con precio de lista y tiene que poder informarlo sin que el cliente pregunte."""
+    return any(_AREAS.get(area_id, {}).get("incluir_precios") for area_id in areas_detectadas)
 
 
 def area_bloquea_precios(areas_detectadas: list[str]) -> bool:
     """True si alguna de las áreas detectadas está marcada sin_precio (trabajos a medida)."""
     return any(_AREAS.get(area_id, {}).get("sin_precio") for area_id in areas_detectadas)
+
+
+def areas_a_derivar() -> list[dict]:
+    """Áreas marcadas con "derivar": true en areas.json (pedidos a medida que
+    atiende una persona: el bot junta los datos básicos y deriva)."""
+    return [a for a in _AREAS.values() if a.get("derivar")]
+
+
+# ─── DERIVACIÓN A OPERADOR ─────────────────────────────────────────────────────
+# Claude marca la derivación con [DERIVAR: motivo] al final de su respuesta; ai.py
+# lo quita antes de mandarle el mensaje al cliente (ver ai._extraer_derivacion).
+MOTIVOS_DERIVACION = {
+    "a_medida":        "Pedido a medida",
+    "pide_persona":    "Pidió hablar con una persona",
+    "reclamo":         "Reclamo",
+    "sin_informacion": "El bot no tenía la información",
+    "no_avanza":       "La conversación no avanzaba",
+    "otro":            "Otro",
+}
+
+ZONA_HORARIA = os.environ.get("ZONA_HORARIA", "America/Argentina/Buenos_Aires")
+
+_DIAS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+
+
+def _ahora_texto() -> str:
+    import datetime
+    from zoneinfo import ZoneInfo
+    ahora = datetime.datetime.now(ZoneInfo(ZONA_HORARIA))
+    return f"{_DIAS[ahora.weekday()]} {ahora:%d/%m/%Y %H:%M}"
+
+
+def _seccion_derivacion() -> str:
+    """Instrucciones genéricas de derivación — van siempre al final del prompt."""
+    areas = areas_a_derivar()
+    linea_areas = ""
+    if areas:
+        nombres = ", ".join(a["nombre"] for a in areas)
+        linea_areas = (
+            f"\n- Es un pedido a medida ({nombres}): primero juntá los datos que piden las "
+            "instrucciones de esa área (de a uno; si el cliente no tiene alguno, seguí igual) y después derivá."
+        )
+    motivos = ", ".join(m for m in MOTIVOS_DERIVACION if m != "otro")
+    return (
+        "\n\n## Derivación a una persona del equipo\n"
+        "Cuando corresponda pasar la conversación a una persona, escribí tu mensaje para el cliente "
+        "y terminá la respuesta con el marcador `[DERIVAR: motivo]` en una línea aparte. "
+        f"El cliente no ve el marcador. Motivos válidos: {motivos}.\n"
+        "Derivá cuando:"
+        f"{linea_areas}"
+        "\n- El cliente pide hablar con una persona."
+        "\n- Es un reclamo o el cliente está molesto."
+        "\n- No tenés la información para responder. Nunca inventes datos ni precios."
+        "\n- Llevás dos respuestas sin que la conversación avance (el cliente repite o no se entiende)."
+        "\nEn el mensaje avisale que una persona del equipo sigue la conversación por este mismo chat. "
+        "Si la información de la empresa tiene un horario de atención y ahora es fuera de ese horario, "
+        "decile cuándo lo van a contactar según ese horario. No prometas tiempos que no estén en la información."
+        f"\nFecha y hora actual: {_ahora_texto()}."
+    )
 
 
 def resolver_destino_odoo(areas_detectadas: list[str]) -> str:
@@ -254,6 +326,7 @@ def get_system_prompt(con_precios: bool = False, canal: str = "instagram",
         precios = obtener_precios()
         if precios:
             base += f"\n\n## Lista de precios:\n{precios}"
+    base += _seccion_derivacion()
     return base
 
 # ─── ODOO CRM ─────────────────────────────────────────────────────────────────

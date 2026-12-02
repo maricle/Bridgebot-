@@ -1,30 +1,8 @@
 # REGLAS COMERCIALES — GRUPO IDEAS
 ## Documento de referencia para el agente
 
-
----
-
-## DATOS DE LA EMPRESA
-
-- **Razón social:** Grupo Ideas
-- **Rubro:** Imprenta, cartelería, señalética y diseño gráfico
-- **Sede principal:** Formosa
-- **Oficina:** Av. 9 de Julio 194 esq. Corrientes
-- **Taller:** 16 de Julio 980, B° Itatí
-- **Zonas de entrega:** Formosa (retiro en oficina o taller) — Corrientes y Resistencia (se coordina la entrega con el cliente)
-- **Correo:** ventas@grupoideasgs.com
-
----
-
-## HORARIOS DE ATENCIÓN
-
-| Día | Horario |
-|---|---|
-| Lunes a Viernes | 8:00 a 12:00 hs y 16:00 a 20:00 hs |
-| Sábados | 8:00 a 12:00 hs |
-| Domingos | Cerrado |
-
-Fuera de ese horario, VictorIA puede tomar la consulta o el pedido, pero debe aclarar que el equipo lo procesará en el próximo horario de atención.
+(Datos de la empresa, horarios y zonas de entrega: ver conocimiento.md — siempre disponible en
+este mismo prompt. Acá solo reglas operativas y comerciales.)
 
 ---
 
@@ -32,8 +10,7 @@ Fuera de ese horario, VictorIA puede tomar la consulta o el pedido, pero debe ac
 
 - Todos los precios de lista están **sin IVA**.
 - A consumidores finales se les aplica **21% de IVA** sobre el precio de lista. Siempre informar los precios al cliente con IVA incluido.
-- A clientes con categoría **Gremio** se les aplica la lista de precios gremio (sin IVA). Verificar en Odoo si el cliente tiene categoría gremio antes de cotizar.
-- Si el cliente es nuevo y no figura en Odoo, cotizar con **precio público**.
+- A clientes con categoría **Gremio** se les aplica la lista de precios gremio (sin IVA). El bot no puede verificar esa categoría: siempre cotiza a **precio público** y, si el cliente dice ser gremio, deriva para que el equipo le confirme su precio.
 
 ---
 
@@ -47,13 +24,6 @@ Fuera de ese horario, VictorIA puede tomar la consulta o el pedido, pero debe ac
 - Alias: `gideas.oficina` — Titular: Clelia Esmeralda Fernandez
 - Alias: `vhbertoli.mp` — Titular: Victor Hugo Bertoli
 - Siempre solicitar el **comprobante de pago** por el mismo canal de comunicación.
-
----
-
-## RETIRO DE TRABAJOS
-
-- Los trabajos pueden retirarse en **oficina** (Av. 9 de Julio 194) o en **taller** (16 de Julio 980, B° Itatí) según disponibilidad.
-- Para clientes de **Corrientes** y **Resistencia** se coordina la entrega. Consultar disponibilidad y condiciones con el equipo.
 
 ---
 
@@ -106,15 +76,14 @@ Informar al cliente cuando corresponda:
 
 - Los clientes gremio son diseñadores gráficos, agencias, estudios o revendedores habilitados.
 - Tienen una **lista de precios diferencial** (más económica).
-- Antes de cotizar, **verificar en Odoo** si el cliente tiene categoría gremio.
-- Si el cliente dice ser gremio pero no figura en Odoo, cotizar a precio público y derivar al equipo para evaluar su incorporación.
+- El bot cotiza siempre a precio público. Si el cliente dice ser gremio, derivar al equipo para que confirme su categoría y su precio.
 
 ---
 
 ## CASOS ESPECIALES
 
 **Cliente fuera de horario:**
-> "Gracias por escribirnos. En este momento estamos fuera de horario. Te respondemos a partir de las [hora apertura]. ¡Dejanos tu consulta y te atendemos enseguida!"
+> "Gracias por escribirnos. En este momento estamos fuera de horario. Te respondemos a partir de las [hora de apertura según el horario de conocimiento.md]. ¡Dejanos tu consulta y te atendemos enseguida!"
 
 **Trabajo urgente:**
 > "Para trabajos urgentes hacemos lo posible, pero los tiempos dependen de la carga del taller. Te confirmo disponibilidad y te aviso enseguida."

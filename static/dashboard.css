@@ -180,3 +180,13 @@ a { color: var(--accent); }
 .dup-item.dup-primario { font-weight: 700; }
 .dup-tel { font-family: SFMono-Regular, Consolas, monospace; min-width: 130px; }
 .dup-meta { color: #858796; font-size: .78rem; margin-left: auto; }
+
+/* ── DERIVADOS ── */
+.deriv-item { border: 1px solid #e3e6f0; border-left: 4px solid #e74a3b; border-radius: .35rem; padding: .75rem 1rem; margin-bottom: .75rem; }
+.deriv-item.en_atencion { border-left-color: #f6c23e; }
+.deriv-item.resuelta { border-left-color: #1cc88a; opacity: .75; }
+.deriv-head { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.deriv-nombre { font-weight: 700; }
+.deriv-meta { color: #858796; font-size: .8rem; margin-left: auto; }
+.deriv-resumen { margin: .5rem 0; font-size: .9rem; white-space: pre-wrap; }
+.deriv-acciones { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .4rem; }

@@ -77,6 +77,19 @@ _CREATE_TABLES = [
         odoo_user_id INTEGER DEFAULT 0,
         validado_en  TIMESTAMPTZ DEFAULT now()
     )""",
+    """CREATE TABLE IF NOT EXISTS derivaciones (
+        id             SERIAL PRIMARY KEY,
+        ig_user_id     TEXT NOT NULL,
+        canal          TEXT DEFAULT '',
+        motivo         TEXT NOT NULL DEFAULT 'otro',
+        resumen        TEXT DEFAULT '',
+        estado         TEXT NOT NULL DEFAULT 'pendiente',
+        tomado_por     TEXT DEFAULT '',
+        odoo_lead_id   INTEGER DEFAULT 0,
+        creado_en      TIMESTAMPTZ DEFAULT now(),
+        actualizado_en TIMESTAMPTZ DEFAULT now()
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_derivaciones_estado ON derivaciones (estado, creado_en)",
 ]
 
 _ALTER_COLUMNS = [
@@ -350,6 +363,7 @@ async def unificar_clientes(primario: str, duplicado: str):
         return
     await _run("UPDATE historial SET ig_user_id = ? WHERE ig_user_id = ?", (primario, duplicado))
     await _run("UPDATE archivos  SET ig_user_id = ? WHERE ig_user_id = ?", (primario, duplicado))
+    await _run("UPDATE derivaciones SET ig_user_id = ? WHERE ig_user_id = ?", (primario, duplicado))
 
     filas_dup = await _query("SELECT nombre, telefono, email FROM usuarios WHERE ig_user_id = ?", (duplicado,))
     filas_base = await _query("SELECT nombre, telefono, email FROM usuarios WHERE ig_user_id = ?", (primario,))
@@ -534,6 +548,8 @@ async def resetear_usuario(user_id: str):
     await _run("DELETE FROM historial WHERE ig_user_id = ?", (user_id,))
     await _run("DELETE FROM leads    WHERE ig_user_id = ?", (user_id,))
     await _run("DELETE FROM archivos WHERE ig_user_id = ?", (user_id,))
+    await _run("DELETE FROM derivaciones WHERE ig_user_id = ?", (user_id,))
+
 
 
 # ─── CLIENTES ODOO (sync nocturno) ────────────────────────────────────────────
@@ -739,3 +755,114 @@ async def obtener_telegram_usuario(chat_id: str) -> dict | None:
         (chat_id,),
     )
     return rows[0] if rows else None
+# ─── DERIVACIONES A OPERADOR ───────────────────────────────────────────────────
+# Chats que el bot pasó a una persona. Mientras la derivación está abierta
+# (pendiente / en_atencion) el bot queda pausado para ese chat.
+
+ESTADOS_DERIVACION = ("pendiente", "en_atencion", "resuelta")
+
+
+async def derivacion_abierta(user_id: str) -> dict | None:
+    canonical = await obtener_canonical_id(user_id)
+    rows = await _query(
+        """SELECT * FROM derivaciones WHERE ig_user_id = ? AND estado IN ('pendiente', 'en_atencion')
+           ORDER BY id DESC LIMIT 1""",
+        (canonical,),
+    )
+    return rows[0] if rows else None
+
+
+async def crear_derivacion(user_id: str, canal: str, motivo: str) -> tuple[int, bool]:
+    """Abre una derivación y pausa el bot para el chat. Si ya hay una abierta, no
+    duplica: devuelve (id_existente, False). Si la crea, (id_nuevo, True)."""
+    canonical = await obtener_canonical_id(user_id)
+    existente = await derivacion_abierta(canonical)
+    # pausar_usuario es un UPDATE: sin fila en usuarios no pausaría nada y el bot
+    # seguiría respondiendo en un chat derivado.
+    await _run(
+        """INSERT INTO usuarios (ig_user_id, canal, saludado) VALUES (?, ?, 1)
+           ON CONFLICT (ig_user_id) DO NOTHING""",
+        (canonical, canal or "whatsapp"),
+    )
+    await pausar_usuario(canonical)
+    if existente:
+        return existente["id"], False
+    nuevo_id = await _run(
+        "INSERT INTO derivaciones (ig_user_id, canal, motivo) VALUES (?, ?, ?) RETURNING id",
+        (canonical, canal, motivo),
+    )
+    return nuevo_id, True
+
+
+async def completar_derivacion(derivacion_id: int, resumen: str = "", odoo_lead_id: int = 0):
+    await _run(
+        """UPDATE derivaciones SET resumen = ?, odoo_lead_id = ?, actualizado_en = now()
+           WHERE id = ?""",
+        (resumen, odoo_lead_id, derivacion_id),
+    )
+
+
+async def obtener_derivacion(derivacion_id: int) -> dict | None:
+    rows = await _query("SELECT * FROM derivaciones WHERE id = ?", (derivacion_id,))
+    return rows[0] if rows else None
+
+
+async def listar_derivaciones(estado: str = "", limite: int = 100) -> list[dict]:
+    """Pendientes primero (las más viejas arriba: son las que más esperan), después
+    en atención y por último resueltas (las más recientes arriba)."""
+    where, params = ("WHERE d.estado = ?", (estado, limite)) if estado else ("", (limite,))
+    return await _query(
+        f"""SELECT d.*, u.nombre, u.telefono
+            FROM derivaciones d
+            LEFT JOIN usuarios u ON u.ig_user_id = d.ig_user_id
+            {where}
+            ORDER BY CASE d.estado WHEN 'pendiente' THEN 0 WHEN 'en_atencion' THEN 1 ELSE 2 END,
+                     CASE WHEN d.estado = 'resuelta' THEN NULL ELSE d.creado_en END ASC,
+                     d.actualizado_en DESC
+            LIMIT ?""",
+        params,
+    )
+
+
+async def contar_derivaciones_pendientes() -> int:
+    rows = await _query("SELECT COUNT(*) AS n FROM derivaciones WHERE estado = 'pendiente'")
+    return rows[0]["n"]
+
+
+async def tomar_derivacion(derivacion_id: int, operador: str) -> bool:
+    derivacion = await obtener_derivacion(derivacion_id)
+    if not derivacion or derivacion["estado"] == "resuelta":
+        return False
+    await _run(
+        """UPDATE derivaciones SET estado = 'en_atencion', tomado_por = ?, actualizado_en = now()
+           WHERE id = ?""",
+        (operador, derivacion_id),
+    )
+    return True
+
+
+async def resolver_derivacion(derivacion_id: int, devolver_al_bot: bool, operador: str = "") -> bool:
+    derivacion = await obtener_derivacion(derivacion_id)
+    if not derivacion:
+        return False
+    await _run(
+        """UPDATE derivaciones SET estado = 'resuelta',
+                  tomado_por = CASE WHEN ? <> '' THEN ? ELSE tomado_por END,
+                  actualizado_en = now()
+           WHERE id = ?""",
+        (operador, operador, derivacion_id),
+    )
+    if devolver_al_bot:
+        await reanudar_usuario(derivacion["ig_user_id"])
+    return True
+
+
+async def resolver_derivaciones_abiertas(user_id: str):
+    """Al reanudar el bot a mano desde Conversaciones, la derivación abierta de ese
+    chat se da por resuelta — si no, quedaría pendiente con el bot ya atendiendo."""
+    canonical = await obtener_canonical_id(user_id)
+    await _run(
+        """UPDATE derivaciones SET estado = 'resuelta', actualizado_en = now()
+           WHERE ig_user_id = ? AND estado IN ('pendiente', 'en_atencion')""",
+        (canonical,),
+    )

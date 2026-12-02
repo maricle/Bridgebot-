@@ -1,29 +1,75 @@
 {
-  "_comentario": "Ejemplo de manifest de áreas del negocio. Cada archivo de 'flujo' es opcional (knowledge/0X_flujo_*.md); si un área no tiene archivo_id, usá 'instrucciones' para dar el procedimiento inline. Este archivo está pensado para ser reemplazado por negocio (ver knowledge/README si existe) — la copia real de cada cliente se mantiene local con 'git update-index --skip-worktree'.",
-
   "archivos": [
-    { "id": "area_1", "nombre": "Nombre del área o rubro 1", "archivo": "02_flujo_area_1.md" }
+    { "id": "carteleria", "nombre": "Cartelería y Gran Formato", "archivo": "02_flujo_carteleria.md" },
+    { "id": "grafica", "nombre": "Gráfica e Impresiones", "archivo": "03_flujo_grafica_impresiones.md" }
   ],
-
   "areas": [
     {
-      "id": "ejemplo_con_flujo",
-      "nombre": "Ejemplo: rubro con documento de flujo propio",
-      "archivo_id": "area_1",
-      "keywords": ["palabra clave 1", "palabra clave 2", "sinónimo"]
-    },
-    {
-      "id": "ejemplo_con_instrucciones",
-      "nombre": "Ejemplo: rubro sin documento, con instrucciones inline",
-      "instrucciones": "Datos a levantar y a quién derivar cuando esta área no tiene un flujo .md propio (por ejemplo, un servicio menor o poco frecuente).",
-      "keywords": ["palabra clave 3", "palabra clave 4"]
-    },
-    {
-      "id": "ejemplo_sin_precio",
-      "nombre": "Ejemplo: rubro a medida (sin precio fijo)",
+      "id": "carteleria",
+      "nombre": "Cartelería (gran formato)",
+      "archivo_id": "carteleria",
       "sin_precio": true,
-      "instrucciones": "NO des precios. Levantá los datos necesarios para cotizar y derivá al equipo correspondiente.",
-      "keywords": ["palabra clave 5", "palabra clave 6"]
+      "derivar": true,
+      "keywords": ["lona", "banner", "vinilo", "plotter", "ploteo", "cartel", "blue back", "pvc", "polifan", "alto impacto", "roll up", "fly banner", "portabanner", "gigantografia", "gigantografía", "mesh", "backlight", "tela flag", "canvas", "papel fotografico", "papel fotográfico", "water active", "gran formato", "rotulo", "rótulo", "blackout", "vidriera"]
+    },
+    {
+      "id": "carteleria_corporea",
+      "nombre": "Cartelería corpórea",
+      "sin_precio": true,
+      "derivar": true,
+      "instrucciones": "No des precios: son trabajos a medida. Preguntá de a una: tipo de letra o señal, medidas aproximadas, material, cantidad y si lleva iluminación. Avisá que la producción lleva aproximadamente 30 días. Con esos datos, derivá.",
+      "keywords": ["letras corporeas", "letras corpóreas", "corporeas", "corpóreas", "corporea", "corpórea", "acrilico", "acrílico", "iluminacion", "iluminación", "led", "fachada", "señaletica tridimensional", "señalética tridimensional"]
+    },
+    {
+      "id": "impresiones",
+      "nombre": "Impresiones digitales y copias",
+      "archivo_id": "grafica",
+      "incluir_precios": true,
+      "keywords": ["impresion", "impresión", "imprimir", "copia", "fotocopia", "folleto", "volante", "hoja", "a4", "a3", "sa3", "super a3", "oficio", "duplex", "dúplex", "afiche", "poster", "póster", "flyer"]
+    },
+    {
+      "id": "adhesivos",
+      "nombre": "Adhesivos y etiquetas",
+      "archivo_id": "grafica",
+      "incluir_precios": true,
+      "keywords": ["adhesivo", "etiqueta", "sticker", "autoadhesivo", "opp", "holografico", "holográfico", "medio corte"]
+    },
+    {
+      "id": "dtf",
+      "nombre": "DTF Textil / DTF UV",
+      "archivo_id": "grafica",
+      "incluir_precios": true,
+      "keywords": ["dtf", "transfer", "remera", "prenda", "textil"]
+    },
+    {
+      "id": "talonarios",
+      "nombre": "Talonarios, remitos y recetarios",
+      "archivo_id": "grafica",
+      "incluir_precios": true,
+      "instrucciones": "Para remitos tipo R: pedí la Autorización CAI de AFIP antes de avanzar.",
+      "keywords": ["talonario", "remito", "recibos", "recetario", "offset", "recibo de haberes"]
+    },
+    {
+      "id": "sellos",
+      "nombre": "Sellos",
+      "archivo_id": "grafica",
+      "derivar": true,
+      "instrucciones": "Preguntá de a una: tipo de sello (automático, de madera o fechador), texto o diseño que lleva y si tiene logo. Los sellos los cotiza el equipo según complejidad: con esos datos, derivá.",
+      "keywords": ["sello", "fechador"]
+    },
+    {
+      "id": "tarjetas",
+      "nombre": "Tarjetas personales",
+      "archivo_id": "grafica",
+      "incluir_precios": true,
+      "keywords": ["tarjeta", "tarjetas personales", "tarjeta de presentacion", "tarjeta de presentación"]
+    },
+    {
+      "id": "terminaciones",
+      "nombre": "Terminaciones",
+      "archivo_id": "grafica",
+      "incluir_precios": true,
+      "keywords": ["plastificado", "plastificar", "laminado", "encuadernacion", "encuadernación", "anillado", "tapa dura", "tapa blanda", "redondeo", "escaneo"]
     }
   ]
 }

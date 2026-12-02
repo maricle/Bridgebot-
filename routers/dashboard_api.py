@@ -13,8 +13,10 @@ import odoo_crm
 import whatsapp
 from auth import verificar_api_key
 from config import WA_ACCESS_TOKEN
-from db import (buscar_en_historial, buscar_usuario_por_telefono,
-                contar_clientes_odoo, detectar_duplicados_telefono,
+from db import (ESTADOS_DERIVACION, buscar_en_historial, buscar_usuario_por_telefono,
+                contar_clientes_odoo, contar_derivaciones_pendientes,
+                detectar_duplicados_telefono, listar_derivaciones,
+                resolver_derivacion, resolver_derivaciones_abiertas, tomar_derivacion,
                 guardar_config, guardar_mensaje, listar_archivos,
                 listar_clientes_odoo, obtener_archivo_por_id, obtener_canonical_id,
                 obtener_conversacion, obtener_conversaciones_recientes,
@@ -299,4 +301,44 @@ async def pausar_usuario_endpoint(user_id: str):
 @router.post("/usuario/{user_id}/reanudar")
 async def reanudar_usuario_endpoint(user_id: str):
     await reanudar_usuario(user_id)
+    await resolver_derivaciones_abiertas(user_id)
     return {"ok": True, "mensaje": f"Bot reanudado para {user_id}"}
+
+
+# ─── DERIVACIONES A OPERADOR ───────────────────────────────────────────────────
+
+@router.get("/derivaciones")
+async def derivaciones(estado: str = ""):
+    if estado and estado not in ESTADOS_DERIVACION:
+        raise HTTPException(status_code=400, detail="estado inválido")
+    from config import MOTIVOS_DERIVACION
+    filas = await listar_derivaciones(estado)
+    for f in filas:
+        f["motivo_texto"] = MOTIVOS_DERIVACION.get(f["motivo"], f["motivo"])
+    return {"derivaciones": filas, "motivos": MOTIVOS_DERIVACION}
+
+
+@router.get("/derivaciones/pendientes")
+async def derivaciones_pendientes():
+    return {"pendientes": await contar_derivaciones_pendientes()}
+
+
+@router.post("/derivaciones/{derivacion_id}/tomar")
+async def tomar_derivacion_endpoint(derivacion_id: int, request: Request):
+    body = await request.json()
+    operador = (body.get("operador") or "").strip()
+    if not operador:
+        raise HTTPException(status_code=400, detail="operador es requerido")
+    if not await tomar_derivacion(derivacion_id, operador):
+        raise HTTPException(status_code=404, detail="Derivación inexistente o ya resuelta")
+    return {"ok": True}
+
+
+@router.post("/derivaciones/{derivacion_id}/resolver")
+async def resolver_derivacion_endpoint(derivacion_id: int, request: Request):
+    body = await request.json()
+    devolver = bool(body.get("devolver_al_bot"))
+    operador = (body.get("operador") or "").strip()
+    if not await resolver_derivacion(derivacion_id, devolver, operador):
+        raise HTTPException(status_code=404, detail="Derivación inexistente")
+    return {"ok": True, "bot_reanudado": devolver}
