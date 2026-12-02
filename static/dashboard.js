@@ -95,7 +95,7 @@ async function togglePausa() {
 }
 
 // ── TABS ──────────────────────────────────────────────────────────────────────
-const _TAB_TITULOS = { analytics: 'Analytics', historial: 'Conversaciones', archivos: 'Archivos', config: 'Configuración', webhooks: 'Webhooks', clientes: 'Clientes' };
+const _TAB_TITULOS = { analytics: 'Analytics', historial: 'Conversaciones', derivados: 'Derivados', archivos: 'Archivos', config: 'Configuración', webhooks: 'Webhooks', clientes: 'Clientes' };
 
 function switchTab(tab) {
   document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
@@ -109,6 +109,7 @@ function switchTab(tab) {
   if (tab === 'config') cargarConfiguracionTab();
   if (tab === 'webhooks') pintarUrlsWebhooks();
   if (tab === 'clientes') cargarClientesOdoo(true);
+  if (tab === 'derivados') cargarDerivados();
 }
 
 // ── ANALYTICS ─────────────────────────────────────────────────────────────────
@@ -658,8 +659,134 @@ async function unificarGrupo(primario, duplicados) {
   }
 }
 
+// ── DERIVADOS ────────────────────────────────────────────────────────────────
+const _ESTADO_DERIVACION = { pendiente: 'Pendiente', en_atencion: 'En atención', resuelta: 'Resuelta' };
+const _CLAVE_OPERADOR = 'bridgebot_operador';
+
+function _leerOperador() {
+  try { return localStorage.getItem(_CLAVE_OPERADOR) || ''; } catch (e) { return ''; }
+}
+function guardarOperador() {
+  const nombre = document.getElementById('operador-nombre').value.trim();
+  try { localStorage.setItem(_CLAVE_OPERADOR, nombre); } catch (e) { /* sin storage: se escribe cada vez */ }
+}
+function _operadorActual() {
+  const input = document.getElementById('operador-nombre');
+  const nombre = input.value.trim();
+  if (!nombre) {
+    document.getElementById('estado-derivados').textContent = 'Escribí tu nombre arriba para tomar o resolver un chat.';
+    input.focus();
+  }
+  return nombre;
+}
+
+function _tiempoDesde(iso) {
+  if (!iso) return '';
+  const min = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+  if (min < 60) return `hace ${min} min`;
+  const h = Math.round(min / 60);
+  if (h < 48) return `hace ${h} h`;
+  return `hace ${Math.round(h / 24)} días`;
+}
+
+function renderDerivacion(d) {
+  const nombre = d.nombre || d.telefono || d.ig_user_id;
+  const userIdJs = JSON.stringify(d.ig_user_id).replace(/"/g, '&quot;');
+  let acciones = `<button class="btn btn-primary btn-sm" onclick="abrirChatDerivado(${userIdJs})">Abrir chat</button>`;
+  if (d.estado === 'pendiente') {
+    acciones += `<button class="btn btn-warning btn-sm" onclick="tomarDerivacion(${d.id})">Tomar</button>`;
+  }
+  if (d.estado !== 'resuelta') {
+    acciones += `<button class="btn btn-success btn-sm" onclick="resolverDerivacion(${d.id}, true)">Resolver y devolver al bot</button>`;
+    acciones += `<button class="btn btn-outline-secondary btn-sm" onclick="resolverDerivacion(${d.id}, false)">Resolver sin devolver</button>`;
+  }
+  const atiende = d.tomado_por ? `Atiende: ${escHtml(d.tomado_por)} · ` : '';
+  return `
+    <div class="deriv-item ${escHtml(d.estado)}" id="deriv-${d.id}">
+      <div class="deriv-head">
+        <span class="deriv-nombre">${escHtml(nombre)}</span>
+        ${canalBadge(d.canal)}
+        <span class="badge badge-light">${escHtml(d.motivo_texto || d.motivo)}</span>
+        <span class="badge badge-secondary">${escHtml(_ESTADO_DERIVACION[d.estado] || d.estado)}</span>
+        <span class="deriv-meta">${atiende}${_tiempoDesde(d.creado_en)}</span>
+      </div>
+      <div class="deriv-resumen">${escHtml(d.resumen || 'Sin resumen todavía.')}</div>
+      <div class="deriv-acciones">${acciones}</div>
+    </div>`;
+}
+
+async function cargarDerivados() {
+  const estado = document.getElementById('estado-derivados');
+  const lista = document.getElementById('lista-derivados');
+  const filtro = document.getElementById('filtro-derivados').value;
+  estado.textContent = 'Cargando...';
+  try {
+    const res = await fetch(`/derivaciones?estado=${encodeURIComponent(filtro)}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    lista.innerHTML = data.derivaciones.length
+      ? data.derivaciones.map(renderDerivacion).join('')
+      : '<p class="text-center text-muted">No hay chats derivados.</p>';
+    estado.textContent = '';
+  } catch (e) {
+    estado.textContent = 'Error: ' + e.message;
+  }
+  actualizarBadgeDerivados();
+}
+
+async function actualizarBadgeDerivados() {
+  try {
+    const res = await fetch('/derivaciones/pendientes');
+    if (!res.ok) return;
+    const { pendientes } = await res.json();
+    const badge = document.getElementById('badge-derivados');
+    badge.textContent = pendientes;
+    badge.style.display = pendientes ? 'inline-block' : 'none';
+  } catch (e) { /* el contador es informativo: se reintenta en el próximo ciclo */ }
+}
+
+async function _postDerivacion(url, body) {
+  const res = await fetch(url, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const d = await res.json().catch(() => ({}));
+    throw new Error(d.detail || `HTTP ${res.status}`);
+  }
+}
+
+async function tomarDerivacion(id) {
+  const operador = _operadorActual();
+  if (!operador) return;
+  try {
+    await _postDerivacion(`/derivaciones/${id}/tomar`, { operador });
+    cargarDerivados();
+  } catch (e) {
+    document.getElementById('estado-derivados').textContent = 'Error: ' + e.message;
+  }
+}
+
+async function resolverDerivacion(id, devolverAlBot) {
+  const operador = _operadorActual();
+  if (!operador) return;
+  try {
+    await _postDerivacion(`/derivaciones/${id}/resolver`, { operador, devolver_al_bot: devolverAlBot });
+    cargarDerivados();
+  } catch (e) {
+    document.getElementById('estado-derivados').textContent = 'Error: ' + e.message;
+  }
+}
+
+function abrirChatDerivado(userId) {
+  switchTab('historial');
+  cargarConversacionDirecta(userId);
+}
+
 // ── INIT ──────────────────────────────────────────────────────────────────────
 cargarBranding();
 document.getElementById('desde').value = haceDias(30);
 document.getElementById('hasta').value = hoy();
 cargarAnalytics();
+document.getElementById('operador-nombre').value = _leerOperador();
+actualizarBadgeDerivados();
+setInterval(actualizarBadgeDerivados, 60000);

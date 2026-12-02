@@ -5,10 +5,12 @@ import re
 
 import httpx
 
-from config import (ANTHROPIC_API_KEY, PALABRAS_PRECIO, area_bloquea_precios,
-                    detectar_areas, get_system_prompt, resolver_destino_odoo)
+from config import (ANTHROPIC_API_KEY, MOTIVOS_DERIVACION, PALABRAS_PRECIO,
+                    area_bloquea_precios, detectar_areas, get_system_prompt,
+                    resolver_destino_odoo)
 from db import (buscar_cliente_odoo_por_telefono, buscar_usuario_por_telefono,
-                cerrar_conversacion, guardar_datos_cliente, guardar_lead,
+                cerrar_conversacion, completar_derivacion, crear_derivacion,
+                guardar_datos_cliente, guardar_lead,
                 guardar_mensaje, obtener_archivos, obtener_canonical_id,
                 obtener_datos_cliente, obtener_historial, tiene_lead_activo,
                 vincular_usuario)
@@ -211,6 +213,73 @@ async def _intentar_crear_lead(user_id: str, canal: str, historial: list,
 _NO_RESPONDER = "NO_RESPONDER"
 
 
+# ─── DERIVACIÓN A OPERADOR ─────────────────────────────────────────────────────
+
+_DERIVAR_RE = re.compile(r"\[\s*DERIVAR\s*(?::\s*([^\]]*))?\]", re.IGNORECASE)
+
+MENSAJE_DERIVACION_DEFAULT = (
+    "Te paso con una persona del equipo, que sigue la conversación por este mismo chat. 🙌"
+)
+
+RESUMEN_DERIVACION_PROMPT = """
+Sos el asistente que deriva una conversación de atención al cliente a una persona del equipo.
+Escribí un resumen para esa persona, en 2 a 4 oraciones, sin saludo ni introducción:
+qué quiere el cliente, los datos que ya dio (producto, medidas, cantidades, material,
+archivos, plazos) y qué falta averiguar. Respondé solo con el resumen.
+"""
+
+
+def _extraer_derivacion(respuesta: str) -> tuple[str, str | None]:
+    """Quita el marcador [DERIVAR: motivo] de la respuesta de Claude.
+    Devuelve (texto_para_el_cliente, motivo) — motivo None si no hay derivación,
+    "otro" si el motivo no es uno de los conocidos."""
+    m = _DERIVAR_RE.search(respuesta)
+    if not m:
+        return respuesta, None
+    motivo = (m.group(1) or "").strip().lower().replace(" ", "_")
+    if motivo not in MOTIVOS_DERIVACION:
+        motivo = "otro"
+    texto = _DERIVAR_RE.sub("", respuesta).strip()
+    return texto, motivo
+
+
+async def _completar_derivacion(derivacion_id: int, user_id: str, canonical_id: str,
+                                canal: str, motivo: str, historial: list):
+    """En segundo plano: resumen para el operador + lead en Odoo con la
+    transcripción y los archivos. El chat ya quedó pausado al crear la derivación."""
+    try:
+        conversacion = "\n".join(
+            f"{'Cliente' if m['role'] == 'user' else 'Bot'}: {m['content']}" for m in historial[-20:]
+        )
+        resumen = await _llamar_claude(
+            messages=[{"role": "user", "content": conversacion}],
+            system=RESUMEN_DERIVACION_PROMPT, max_tokens=300,
+        ) or ""
+
+        datos = await obtener_datos_cliente(canonical_id)
+        telefono = datos.get("telefono") or (canonical_id if canal == "whatsapp" else "")
+        texto_cliente = " ".join(m["content"] for m in historial if m.get("role") == "user")
+        odoo_match = await buscar_cliente_odoo_por_telefono(telefono) if telefono else None
+        partner_odoo = int(odoo_match["odoo_id"]) if odoo_match and odoo_match.get("odoo_id") else None
+
+        from odoo_crm import crear_lead
+        descripcion = f"Derivado a operador — {MOTIVOS_DERIVACION[motivo]}.\n{resumen}".strip()
+        odoo_id = await crear_lead(
+            datos.get("nombre") or "", telefono, descripcion, canal, user_id,
+            historial=historial, archivos=await obtener_archivos(canonical_id),
+            destino=resolver_destino_odoo(detectar_areas(texto_cliente)),
+            email=datos.get("email") or "", partner_id=partner_odoo,
+        ) or 0
+        # Registrar el lead local evita que la extracción automática cree otro
+        # para la misma conversación (tiene_lead_activo).
+        await guardar_lead(canonical_id, descripcion, canal, odoo_id)
+        await completar_derivacion(derivacion_id, resumen=resumen, odoo_lead_id=odoo_id)
+        log.info("Derivación %s completada — canonical=%s motivo=%s lead=%s",
+                 derivacion_id, canonical_id, motivo, odoo_id)
+    except Exception as e:
+        log.exception("Error completando la derivación %s: %s", derivacion_id, e)
+
+
 async def generar_respuesta(user_id: str, mensaje: str, canal: str = "instagram",
                             es_nuevo: bool = False) -> str | None:
     canonical_id = await obtener_canonical_id(user_id)
@@ -342,8 +411,25 @@ async def generar_respuesta(user_id: str, mensaje: str, canal: str = "instagram"
         log.info("Sin respuesta automática (saludo/emoji/agradecimiento sin pedido) — canonical=%s", canonical_id)
         return None
 
+    respuesta, motivo_derivacion = _extraer_derivacion(respuesta)
+    if motivo_derivacion and not respuesta:
+        respuesta = MENSAJE_DERIVACION_DEFAULT
+
     await guardar_mensaje(canonical_id, "user", mensaje)
     await guardar_mensaje(canonical_id, "assistant", respuesta)
+
+    if motivo_derivacion:
+        # La pausa tiene que quedar antes de devolver la respuesta: el próximo
+        # mensaje del cliente ya no lo contesta el bot.
+        derivacion_id, nueva = await crear_derivacion(canonical_id, canal, motivo_derivacion)
+        log.info("Chat derivado a operador — canonical=%s motivo=%s derivacion=%s",
+                 canonical_id, motivo_derivacion, derivacion_id)
+        if nueva:
+            historial_completo = messages + [{"role": "assistant", "content": respuesta}]
+            asyncio.create_task(_completar_derivacion(
+                derivacion_id, user_id, canonical_id, canal, motivo_derivacion, historial_completo,
+            ))
+        return respuesta
 
     asyncio.create_task(_intentar_crear_lead(user_id, canal, messages, canonical_id))
 
