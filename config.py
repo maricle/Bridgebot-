@@ -195,10 +195,10 @@ def areas_categorias() -> dict[str, list[str]]:
 
 
 def _contiene_keyword(texto: str, keyword: str) -> bool:
-    """Match por palabra completa: "placa" no matchea "placard" ni "mesa" a "mesada".
-    Las variantes (singular/plural) se listan como keywords separadas."""
+    """Match por palabra completa, aceptando el plural: "placa" matchea "placas"
+    pero no "placard"; "led" no matchea "Ledesma" ni "tela" a "Estela"."""
     import re
-    return re.search(rf"(?<!\w){re.escape(keyword.lower())}(?!\w)", texto) is not None
+    return re.search(rf"(?<!\w){re.escape(keyword.lower())}(?:s|es)?(?!\w)", texto) is not None
 
 
 def detectar_areas(mensaje: str) -> list[str]:

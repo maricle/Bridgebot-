@@ -49,3 +49,10 @@ def test_areas_a_medida_se_derivan():
 def test_keywords_por_palabra_completa():
     # "placa" no debe matchear "placard" (puertas de placard → laqueado, no placas).
     assert config.detectar_areas("quiero laquear unas puertas de placard") == ["laqueado"]
+
+
+def test_keywords_aceptan_plural_pero_no_otras_palabras():
+    assert config._contiene_keyword("quiero lonas y vinilos", "lona")
+    assert config._contiene_keyword("necesito 3 placas", "placa")
+    assert not config._contiene_keyword("soy de ledesma", "led")
+    assert not config._contiene_keyword("hola soy estela", "tela")
