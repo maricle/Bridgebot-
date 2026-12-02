@@ -714,6 +714,9 @@ function renderDerivacion(d) {
         <span class="deriv-nombre">${escHtml(nombre)}</span>
         ${canalBadge(d.canal)}
         <span class="badge badge-light">${escHtml(d.motivo_texto || d.motivo)}</span>
+        ${d.odoo_orden_nro ? (d.odoo_orden_url
+          ? `<a class="badge badge-success" href="${escHtml(d.odoo_orden_url)}" target="_blank" rel="noopener">Orden ${escHtml(d.odoo_orden_nro)}</a>`
+          : `<span class="badge badge-success">Orden ${escHtml(d.odoo_orden_nro)}</span>`) : ''}
         <span class="badge badge-secondary">${escHtml(_ESTADO_DERIVACION[d.estado] || d.estado)}</span>
         <span class="deriv-meta">${atiende}${_tiempoDesde(d.creado_en)}</span>
       </div>

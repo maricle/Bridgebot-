@@ -7,7 +7,7 @@ from typing import Any
 import httpx
 
 from config import (BOT_NOMBRE, MODO_DEV, ODOO_API_KEY, ODOO_DB, ODOO_DESTINOS,
-                    ODOO_LOGIN, ODOO_NOTIFICAR_USUARIOS, ODOO_URL)
+                    ODOO_LOGIN, ODOO_NOTIFICAR_USUARIOS, ODOO_URL, ODOO_VENDEDOR_ID)
 from utils import solo_digitos
 
 log = logging.getLogger(__name__)
@@ -602,3 +602,139 @@ async def crear_lead(nombre_cliente: str, telefono: str, descripcion: str,
         log.error("Error creando lead en Odoo: %s", e)
         return None
 
+
+
+# ─── ÓRDENES DE VENTA (pedidos que toma el bot) ───────────────────────────────
+
+def _palabras_producto(texto: str) -> list[str]:
+    """Palabras significativas del nombre de un producto, para buscarlo en Odoo
+    sin depender del orden exacto ("MDF crudo 18 mm" ~ "MDF Crudo 18mm")."""
+    texto = re.sub(r"(\d+)\s*(mm|cm|m)\b", r"\1\2", texto.lower())
+    return [p for p in re.split(r"[^\w,.]+", texto) if len(p) > 1 and p not in _PALABRAS_GENERICAS]
+
+
+_PALABRAS_GENERICAS = {"de", "del", "la", "el", "en", "con", "x", "placa", "placas", "unidad", "unidades"}
+
+
+async def _buscar_producto(client, uid, nombre: str) -> int | None:
+    palabras = _palabras_producto(nombre)
+    if not palabras:
+        return None
+    dominio = [["sale_ok", "=", True]] + [["name", "ilike", p] for p in palabras]
+    ids = await _execute_kw(client, uid, "product.product", "search", [dominio], {"limit": 1})
+    return ids[0] if ids else None
+
+
+async def _buscar_o_crear_partner(client, uid, nombre: str, telefono: str, email: str) -> int:
+    digitos = solo_digitos(telefono)
+    if len(digitos) >= 8:
+        # Los últimos 8 dígitos evitan diferencias de formato (+54 9, 0379, 15...).
+        cola = digitos[-8:]
+        candidatos = await _execute_kw(
+            client, uid, "res.partner", "search_read",
+            [[["phone", "!=", False]]], {"fields": ["id", "phone"], "limit": 5000},
+        )
+        for c in candidatos:
+            if solo_digitos(c.get("phone") or "").endswith(cola):
+                return c["id"]
+    vals = {"name": nombre or f"Cliente WhatsApp {telefono}", "phone": telefono or ""}
+    if email:
+        vals["email"] = email
+    return await _execute_kw(client, uid, "res.partner", "create", [vals])
+
+
+async def _crear_actividad(client, uid, order_id: int, usuario_id: int, resumen: str) -> None:
+    modelo = await _execute_kw(client, uid, "ir.model", "search", [[["model", "=", "sale.order"]]])
+    tipo = await _execute_kw(
+        client, uid, "ir.model.data", "search_read",
+        [[["module", "=", "mail"], ["name", "=", "mail_activity_data_todo"]]], {"fields": ["res_id"]},
+    )
+    vals = {
+        "res_model_id": modelo[0],
+        "res_id": order_id,
+        "user_id": usuario_id,
+        "summary": "Contactar al cliente para cobrar",
+        "note": resumen,
+    }
+    if tipo:
+        vals["activity_type_id"] = tipo[0]["res_id"]
+    await _execute_kw(client, uid, "mail.activity", "create", [vals])
+
+
+async def crear_orden_venta(nombre_cliente: str, telefono: str, items: list[dict],
+                            resumen: str = "", canal: str = "whatsapp",
+                            historial: list | None = None, email: str = "",
+                            partner_id: int | None = None) -> tuple[int, str] | None:
+    """Crea una cotización (sale.order en borrador) con el pedido que tomó el bot.
+
+    items: [{"producto": str, "cantidad": float, "precio_unitario": float | None}].
+    Los productos que se encuentran en Odoo van como línea con su precio de Odoo;
+    los que no, como línea de nota para que el vendedor los complete. El precio que
+    informó el bot queda en el chatter para comparar. Devuelve (id, número) o None."""
+    if MODO_DEV:
+        log.info("MODO_DEV activo — orden NO creada en Odoo (simulada): %s / %s", nombre_cliente, telefono)
+        return None
+
+    import html as _html
+    try:
+        async with _sesion() as (client, uid):
+            partner = partner_id or await _buscar_o_crear_partner(client, uid, nombre_cliente, telefono, email)
+            lineas, informado = [], []
+            for item in items:
+                producto = str(item.get("producto") or "").strip()
+                if not producto:
+                    continue
+                try:
+                    cantidad = float(item.get("cantidad") or 1)
+                except (TypeError, ValueError):
+                    cantidad = 1.0
+                precio = item.get("precio_unitario")
+                informado.append(
+                    f"<li>{_html.escape(producto)} × {cantidad:g}"
+                    + (f" — ${precio:,.0f} c/u (informado por el bot)".replace(",", ".")
+                       if isinstance(precio, (int, float)) and precio else "")
+                    + "</li>"
+                )
+                producto_id = await _buscar_producto(client, uid, producto)
+                if producto_id:
+                    lineas.append((0, 0, {"product_id": producto_id, "product_uom_qty": cantidad}))
+                else:
+                    lineas.append((0, 0, {
+                        "display_type": "line_note",
+                        "name": f"{producto} × {cantidad:g} — no se encontró el producto en Odoo, completar",
+                    }))
+            vals: dict = {"partner_id": partner, "order_line": lineas}
+            if ODOO_VENDEDOR_ID:
+                vals["user_id"] = ODOO_VENDEDOR_ID
+            order_id = await _execute_kw(client, uid, "sale.order", "create", [vals])
+            nro = (await _execute_kw(client, uid, "sale.order", "read",
+                                     [[order_id]], {"fields": ["name"]}))[0]["name"]
+
+            cuerpo = (
+                f"<p><b>Pedido tomado por {_html.escape(BOT_NOMBRE)} ({_html.escape(canal)})</b></p>"
+                f"<p>{_html.escape(resumen)}</p>"
+                + (f"<p><b>Lo que se le informó al cliente:</b></p><ul>{''.join(informado)}</ul>" if informado else "")
+                + _transcripcion_html(historial or [])
+            )
+            # mail.message.create guarda el HTML tal cual (message_post por RPC lo escapa).
+            nota = await _execute_kw(
+                client, uid, "ir.model.data", "search_read",
+                [[["module", "=", "mail"], ["name", "=", "mt_note"]]], {"fields": ["res_id"]},
+            )
+            mensaje = {"model": "sale.order", "res_id": order_id, "body": cuerpo, "message_type": "comment"}
+            if nota:
+                mensaje["subtype_id"] = nota[0]["res_id"]
+            await _execute_kw(client, uid, "mail.message", "create", [mensaje])
+            if ODOO_VENDEDOR_ID:
+                try:
+                    await _crear_actividad(client, uid, order_id, ODOO_VENDEDOR_ID, resumen)
+                except Exception as e:
+                    log.warning("Orden %s creada pero sin actividad para el vendedor: %s", nro, e)
+            log.info("Orden de venta creada en Odoo: %s (id=%s) canal=%s", nro, order_id, canal)
+            return order_id, nro
+    except _OdooNoDisponible:
+        log.warning("Odoo no disponible — orden de venta no creada")
+        return None
+    except Exception as e:
+        log.error("Error creando orden de venta en Odoo: %s", e)
+        return None

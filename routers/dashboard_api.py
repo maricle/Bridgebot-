@@ -313,10 +313,14 @@ async def reanudar_usuario_endpoint(user_id: str):
 async def derivaciones(estado: str = ""):
     if estado and estado not in ESTADOS_DERIVACION:
         raise HTTPException(status_code=400, detail="estado inválido")
-    from config import MOTIVOS_DERIVACION
+    from config import MOTIVOS_DERIVACION, ODOO_URL
     filas = await listar_derivaciones(estado)
     for f in filas:
         f["motivo_texto"] = MOTIVOS_DERIVACION.get(f["motivo"], f["motivo"])
+        f["odoo_orden_url"] = (
+            f"{ODOO_URL}/web#id={f['odoo_orden_id']}&model=sale.order&view_type=form"
+            if ODOO_URL and f.get("odoo_orden_id") else ""
+        )
     return {"derivaciones": filas, "motivos": MOTIVOS_DERIVACION}
 
 

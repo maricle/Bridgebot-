@@ -237,7 +237,13 @@ MOTIVOS_DERIVACION = {
     "sin_informacion": "El bot no tenía la información",
     "no_avanza":       "La conversación no avanzaba",
     "otro":            "Otro",
+    # Los pone el sistema, no Claude: no se listan en el prompt.
+    "pedido":          "Pedido confirmado",
+    "contacto":        "El bot avisó que lo contacta el equipo",
 }
+
+# Motivos que no elige Claude con el marcador [DERIVAR: ...]
+_MOTIVOS_SISTEMA = {"otro", "pedido", "contacto"}
 
 ZONA_HORARIA = os.environ.get("ZONA_HORARIA", "America/Argentina/Buenos_Aires")
 
@@ -261,7 +267,7 @@ def _seccion_derivacion() -> str:
             f"\n- Es un pedido a medida ({nombres}): primero juntá los datos que piden las "
             "instrucciones de esa área (de a uno; si el cliente no tiene alguno, seguí igual) y después derivá."
         )
-    motivos = ", ".join(m for m in MOTIVOS_DERIVACION if m != "otro")
+    motivos = ", ".join(m for m in MOTIVOS_DERIVACION if m not in _MOTIVOS_SISTEMA)
     return (
         "\n\n## Derivación a una persona del equipo\n"
         "Cuando corresponda pasar la conversación a una persona, escribí tu mensaje para el cliente "
@@ -351,6 +357,10 @@ ODOO_NOTIFICAR_USUARIOS = [
     int(u.strip()) for u in os.environ.get("ODOO_NOTIFICAR_USUARIOS", "").split(",")
     if u.strip().isdigit()
 ]
+
+# Vendedor (res.users) al que se asignan las órdenes de venta que toma el bot
+_vendedor = os.environ.get("ODOO_VENDEDOR_ID", "").strip()
+ODOO_VENDEDOR_ID = int(_vendedor) if _vendedor.isdigit() else None
 
 # ─── BASE DE DATOS ────────────────────────────────────────────────────────────
 # Local: docker-compose.yml. Producción (Railway): la inyecta el plugin de Postgres.

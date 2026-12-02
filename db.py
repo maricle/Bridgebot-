@@ -95,6 +95,8 @@ _ALTER_COLUMNS = [
     "ALTER TABLE archivos ADD COLUMN IF NOT EXISTS datos_comprobante TEXT    DEFAULT ''",
     "ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS ultima_orden_id  INTEGER DEFAULT 0",
     "ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS ultima_orden_nro TEXT    DEFAULT ''",
+    "ALTER TABLE derivaciones ADD COLUMN IF NOT EXISTS odoo_orden_id  INTEGER DEFAULT 0",
+    "ALTER TABLE derivaciones ADD COLUMN IF NOT EXISTS odoo_orden_nro TEXT    DEFAULT ''",
 ]
 
 
@@ -756,11 +758,13 @@ async def crear_derivacion(user_id: str, canal: str, motivo: str) -> tuple[int, 
     return nuevo_id, True
 
 
-async def completar_derivacion(derivacion_id: int, resumen: str = "", odoo_lead_id: int = 0):
+async def completar_derivacion(derivacion_id: int, resumen: str = "", odoo_lead_id: int = 0,
+                               odoo_orden_id: int = 0, odoo_orden_nro: str = ""):
     await _run(
-        """UPDATE derivaciones SET resumen = ?, odoo_lead_id = ?, actualizado_en = now()
+        """UPDATE derivaciones SET resumen = ?, odoo_lead_id = ?, odoo_orden_id = ?,
+                  odoo_orden_nro = ?, actualizado_en = now()
            WHERE id = ?""",
-        (resumen, odoo_lead_id, derivacion_id),
+        (resumen, odoo_lead_id, odoo_orden_id, odoo_orden_nro, derivacion_id),
     )
 
 

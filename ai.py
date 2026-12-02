@@ -8,8 +8,8 @@ import httpx
 from config import (ANTHROPIC_API_KEY, MOTIVOS_DERIVACION, PALABRAS_PRECIO,
                     area_bloquea_precios, area_incluye_precios, detectar_areas,
                     get_system_prompt, resolver_destino_odoo)
-from db import (buscar_cliente_odoo_por_telefono, buscar_usuario_por_telefono,
-                cerrar_conversacion, completar_derivacion, crear_derivacion,
+from db import (actualizar_ultima_orden, buscar_cliente_odoo_por_telefono,
+                buscar_usuario_por_telefono, cerrar_conversacion, completar_derivacion, crear_derivacion,
                 guardar_datos_cliente, guardar_lead,
                 guardar_mensaje, obtener_archivos, obtener_canonical_id,
                 obtener_datos_cliente, obtener_historial, tiene_lead_activo,
@@ -229,6 +229,108 @@ archivos, plazos) y qué falta averiguar. Respondé solo con el resumen.
 """
 
 
+_FRASE_CIERRE = "ya registré tu consulta"
+
+# El bot le promete al cliente que lo contacta una persona → el chat queda derivado
+# aunque Claude no haya puesto el marcador [DERIVAR].
+_AVISA_CONTACTO_RE = re.compile(
+    r"\b(te|lo|la|los|las)\s+(va|van)\s+a\s+(contactar|llamar|escribir)"
+    r"|\bte\s+contactar(á|a|án|an)\b"
+    r"|\bse\s+(va|van)\s+a\s+(comunicar|contactar)"
+    r"|\bun(a)?\s+representante\b",
+    re.IGNORECASE,
+)
+
+
+def _motivo_implicito(respuesta: str) -> str | None:
+    """Derivación que no marcó Claude: "pedido" si cerró un pedido con la frase de
+    cierre, "contacto" si avisa que lo contacta el equipo. Una pregunta ("¿querés
+    que te contacte un asesor?") no cuenta: el cliente todavía no aceptó."""
+    texto = respuesta.lower()
+    if _FRASE_CIERRE in texto:
+        return "pedido"
+    if _AVISA_CONTACTO_RE.search(texto) and not texto.rstrip().endswith("?"):
+        return "contacto"
+    return None
+
+
+PEDIDO_PROMPT = """
+Analizá esta conversación en la que el cliente confirmó un pedido. Respondé SOLO con un JSON
+válido, sin explicaciones, con este formato:
+{
+  "nombre": "nombre y apellido o empresa del cliente, o null",
+  "email": "email del cliente o null",
+  "items": [
+    {"producto": "nombre del producto tal como figura en la lista de precios",
+     "cantidad": número,
+     "precio_unitario": número con el precio por unidad que le informó el bot, o null}
+  ],
+  "entrega": "retiro, envío (con la dirección si la dio) o null",
+  "resumen": "2 o 3 oraciones para el vendedor: qué pidió, entrega y lo que falte coordinar"
+}
+Incluí solo los productos que el cliente confirmó, con la última cantidad acordada.
+"""
+
+
+def _parsear_json(texto: str | None) -> dict | None:
+    if not texto:
+        return None
+    limpio = texto.strip()
+    if limpio.startswith("```"):
+        limpio = limpio.split("\n", 1)[-1].rsplit("```", 1)[0]
+    try:
+        datos = json.loads(limpio.strip())
+    except json.JSONDecodeError:
+        return None
+    return datos if isinstance(datos, dict) else None
+
+
+async def _registrar_pedido(derivacion_id: int, user_id: str, canonical_id: str,
+                            canal: str, historial: list):
+    """En segundo plano: arma la orden de venta en Odoo con lo que confirmó el
+    cliente y la deja en la derivación, para que el vendedor lo contacte y cobre."""
+    try:
+        datos_cliente = await obtener_datos_cliente(canonical_id)
+        conversacion = "\n".join(
+            f"{'Cliente' if m['role'] == 'user' else 'Bot'}: {m['content']}" for m in historial[-20:]
+        )
+        datos = _parsear_json(await _llamar_claude(
+            messages=[{"role": "user", "content": conversacion}],
+            system=PEDIDO_PROMPT, max_tokens=600,
+        )) or {}
+        items = [i for i in (datos.get("items") or []) if isinstance(i, dict)]
+        nombre = datos.get("nombre") or datos_cliente.get("nombre") or ""
+        email = datos.get("email") or datos_cliente.get("email") or ""
+        telefono = datos_cliente.get("telefono") or (canonical_id if canal == "whatsapp" else "")
+        resumen = datos.get("resumen") or "Pedido confirmado por el cliente."
+        if datos.get("entrega"):
+            resumen = f"{resumen} Entrega: {datos['entrega']}."
+        if nombre or email:
+            await guardar_datos_cliente(canonical_id, nombre=nombre, email=email)
+
+        odoo_match = await buscar_cliente_odoo_por_telefono(telefono) if telefono else None
+        partner_odoo = int(odoo_match["odoo_id"]) if odoo_match and odoo_match.get("odoo_id") else None
+
+        from odoo_crm import crear_orden_venta
+        orden = await crear_orden_venta(
+            nombre, telefono, items, resumen=resumen, canal=canal,
+            historial=historial, email=email, partner_id=partner_odoo,
+        )
+        order_id, nro = orden or (0, "")
+        if order_id:
+            # Los mensajes siguientes del cliente van al chatter de esta orden.
+            await actualizar_ultima_orden(canonical_id, order_id, nro)
+        else:
+            resumen = f"{resumen} (No se pudo crear la orden en Odoo: cargarla a mano.)"
+        # Evita que la extracción automática cree además un lead por el mismo pedido.
+        await guardar_lead(canonical_id, resumen, canal, 0)
+        await completar_derivacion(derivacion_id, resumen=resumen,
+                                   odoo_orden_id=order_id, odoo_orden_nro=nro)
+        log.info("Pedido registrado — derivacion=%s canonical=%s orden=%s", derivacion_id, canonical_id, nro or "-")
+    except Exception as e:
+        log.exception("Error registrando el pedido de la derivación %s: %s", derivacion_id, e)
+
+
 def _extraer_derivacion(respuesta: str) -> tuple[str, str | None]:
     """Quita el marcador [DERIVAR: motivo] de la respuesta de Claude.
     Devuelve (texto_para_el_cliente, motivo) — motivo None si no hay derivación,
@@ -414,6 +516,8 @@ async def generar_respuesta(user_id: str, mensaje: str, canal: str = "instagram"
     respuesta, motivo_derivacion = _extraer_derivacion(respuesta)
     if motivo_derivacion and not respuesta:
         respuesta = MENSAJE_DERIVACION_DEFAULT
+    if not motivo_derivacion:
+        motivo_derivacion = _motivo_implicito(respuesta)
 
     await guardar_mensaje(canonical_id, "user", mensaje)
     await guardar_mensaje(canonical_id, "assistant", respuesta)
@@ -426,18 +530,20 @@ async def generar_respuesta(user_id: str, mensaje: str, canal: str = "instagram"
                  canonical_id, motivo_derivacion, derivacion_id)
         if nueva:
             historial_completo = messages + [{"role": "assistant", "content": respuesta}]
-            asyncio.create_task(_completar_derivacion(
-                derivacion_id, user_id, canonical_id, canal, motivo_derivacion, historial_completo,
-            ))
+            if motivo_derivacion == "pedido":
+                asyncio.create_task(_registrar_pedido(
+                    derivacion_id, user_id, canonical_id, canal, historial_completo,
+                ))
+            else:
+                asyncio.create_task(_completar_derivacion(
+                    derivacion_id, user_id, canonical_id, canal, motivo_derivacion, historial_completo,
+                ))
+        if motivo_derivacion == "pedido":
+            # Pedido cerrado: cuando el operador devuelva el chat al bot, arranca una sesión nueva.
+            asyncio.create_task(cerrar_conversacion(canonical_id))
         return respuesta
 
     asyncio.create_task(_intentar_crear_lead(user_id, canal, messages, canonical_id))
-
-    # Cierra la conversación solo cuando el bot envió el mensaje de confirmación de lead
-    _FRASE_CIERRE = "ya registré tu consulta"
-    if _FRASE_CIERRE in respuesta.lower():
-        asyncio.create_task(cerrar_conversacion(canonical_id))
-        log.info("Conversación cerrada por frase de cierre — canonical=%s", canonical_id)
 
     log.info("Claude [%s] user=%s: %s...", canal, user_id, respuesta[:80])
     return respuesta
