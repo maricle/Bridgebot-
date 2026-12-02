@@ -400,31 +400,39 @@ async function cargarBranding() {
 let _knowledgeCache = {};
 
 function _pedirApiKey() {
-  const key = prompt('Ingresá la API key (BRIDGE_API_KEY) para guardar cambios de configuración:');
+  const key = prompt('Ingresá la API key (BRIDGE_API_KEY) para ver o guardar la configuración:');
   if (key) localStorage.setItem('bridgebot_api_key', key);
   return key;
 }
 
-async function _postConfig(url, body) {
+// Llama a un endpoint protegido con la API key guardada; si falta o es inválida, la pide.
+async function _fetchConClave(url, opciones = {}) {
   let key = localStorage.getItem('bridgebot_api_key');
   if (!key) key = _pedirApiKey();
-  if (!key) throw new Error('Se necesita la API key para guardar');
+  if (!key) throw new Error('Se necesita la API key');
 
   const intentar = (k) => fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Api-Key': k },
-    body: JSON.stringify(body),
+    ...opciones,
+    headers: { ...(opciones.headers || {}), 'X-Api-Key': k },
   });
 
   let res = await intentar(key);
   if (res.status === 401) {
     localStorage.removeItem('bridgebot_api_key');
     key = _pedirApiKey();
-    if (!key) throw new Error('Se necesita la API key para guardar');
+    if (!key) throw new Error('Se necesita la API key');
     res = await intentar(key);
   }
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.json();
+}
+
+async function _postConfig(url, body) {
+  return _fetchConClave(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
 }
 
 async function cargarConfiguracionTab() {
@@ -445,8 +453,7 @@ async function cargarConfiguracionTab() {
   const estadoKnowledge = document.getElementById('estado-config-knowledge');
   document.getElementById('cfg-knowledge-texto').value = 'Cargando...';
   try {
-    const res = await fetch('/config/knowledge');
-    _knowledgeCache = await res.json();
+    _knowledgeCache = await _fetchConClave('/config/knowledge');
     cambiarArchivoKnowledge();
   } catch (e) {
     estadoKnowledge.textContent = 'Error cargando: ' + e.message;

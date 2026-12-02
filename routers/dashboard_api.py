@@ -138,7 +138,9 @@ async def guardar_configuracion(request: Request):
 
 
 @router.get("/config/knowledge")
-async def obtener_knowledge():
+async def obtener_knowledge(request: Request):
+    # Tiene precios y reglas internas del negocio: solo con la API key.
+    await verificar_api_key(request)
     import config as _config
     return await _config.obtener_knowledge_efectivo()
 
