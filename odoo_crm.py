@@ -604,6 +604,70 @@ async def crear_lead(nombre_cliente: str, telefono: str, descripcion: str,
         return None
 
 
+async def avisar_derivacion(lead_id: int, titulo: str, detalle: str) -> bool:
+    """Avisa en Odoo que el bot derivó una conversación: a cada usuario de
+    ODOO_DERIVACION_USUARIOS le crea una actividad To-Do en el lead (vence hoy) y
+    le manda una notificación a la bandeja de entrada con un mensaje en el lead.
+    Nunca lanza: si falla, el lead ya está creado y solo se registra el error."""
+    import datetime
+    import html as _html
+    import os
+    from zoneinfo import ZoneInfo
+
+    import config as cfg
+    usuarios = cfg.ODOO_DERIVACION_USUARIOS
+    if not usuarios or not lead_id:
+        return False
+    if MODO_DEV:
+        log.info("MODO_DEV activo — aviso de derivación NO enviado (lead %s, usuarios %s)", lead_id, usuarios)
+        return False
+
+    zona = os.environ.get("ZONA_HORARIA", "America/Argentina/Buenos_Aires")
+    hoy = datetime.datetime.now(ZoneInfo(zona)).date().isoformat()
+    nota = "<br/>".join(_html.escape(linea) for linea in detalle.splitlines() if linea.strip())
+    ok = True
+    try:
+        async with _sesion() as (client, uid):
+            modelo = await _execute_kw(client, uid, "ir.model", "search",
+                                       [[["model", "=", "crm.lead"]]], {"limit": 1})
+            for usuario in usuarios:
+                try:
+                    await _execute_kw(client, uid, "mail.activity", "create", [{
+                        "res_model_id": modelo[0],
+                        "res_id": lead_id,
+                        "user_id": usuario,
+                        "summary": titulo[:250],
+                        "note": nota,
+                        "date_deadline": hoy,
+                    }])
+                except Exception as e:
+                    ok = False
+                    log.warning("No se pudo crear la actividad de derivación (lead %s, usuario %s): %s",
+                                lead_id, usuario, e)
+            try:
+                filas = await _execute_kw(client, uid, "res.users", "read",
+                                          [usuarios], {"fields": ["partner_id"]})
+                partners = [f["partner_id"][0] for f in filas if f.get("partner_id")]
+                await _execute_kw(client, uid, "crm.lead", "message_post", [[lead_id]], {
+                    "body": f"{titulo}\n{detalle}",
+                    "partner_ids": partners,
+                    "message_type": "comment",
+                    "subtype_xmlid": "mail.mt_comment",
+                })
+            except Exception as e:
+                ok = False
+                log.warning("No se pudo notificar la derivación en el lead %s: %s", lead_id, e)
+    except _OdooNoDisponible:
+        log.warning("Odoo no disponible — aviso de derivación no enviado (lead %s)", lead_id)
+        return False
+    except Exception as e:
+        log.error("Error avisando la derivación en Odoo (lead %s): %s", lead_id, e)
+        return False
+    if ok:
+        log.info("Derivación avisada en Odoo — lead %s, usuarios %s", lead_id, usuarios)
+    return ok
+
+
 async def crear_tarea_personal(descripcion: str, solicitante: str = "") -> int | None:
     """Crea un project.task en el proyecto/usuario fijados por
     TELEGRAM_ODOO_PROJECT_ID/TELEGRAM_ODOO_USER_ID — usado por el comando

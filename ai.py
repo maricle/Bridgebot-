@@ -270,6 +270,14 @@ async def _completar_derivacion(derivacion_id: int, user_id: str, canonical_id: 
             destino=resolver_destino_odoo(detectar_areas(texto_cliente)),
             email=datos.get("email") or "", partner_id=partner_odoo,
         ) or 0
+        if odoo_id:
+            from odoo_crm import avisar_derivacion
+            cliente = datos.get("nombre") or "Cliente sin nombre"
+            await avisar_derivacion(
+                odoo_id,
+                f"Derivado por el bot: {MOTIVOS_DERIVACION[motivo]} — {cliente}",
+                f"{resumen}\nTeléfono: {telefono or 'no informado'} · Canal: {canal}",
+            )
         # Registrar el lead local evita que la extracción automática cree otro
         # para la misma conversación (tiene_lead_activo).
         await guardar_lead(canonical_id, descripcion, canal, odoo_id)
