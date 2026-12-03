@@ -187,7 +187,7 @@ async def crear_producto_endpoint(request: Request):
     return {"ok": True, "id": producto_id}
 
 
-@router.post("/productos/{producto_id}")
+@router.post("/productos/{producto_id:int}")
 async def actualizar_producto_endpoint(producto_id: int, request: Request):
     await verificar_api_key(request)
     from db import actualizar_producto, obtener_producto
@@ -203,7 +203,7 @@ async def actualizar_producto_endpoint(producto_id: int, request: Request):
     return {"ok": True, "producto": await obtener_producto(producto_id)}
 
 
-@router.post("/productos/{producto_id}/stock")
+@router.post("/productos/{producto_id:int}/stock")
 async def ajustar_stock_endpoint(producto_id: int, request: Request):
     """body: {"modo": "sumar" | "fijar", "cantidad": n, "nota": ""}"""
     await verificar_api_key(request)
@@ -218,6 +218,57 @@ async def ajustar_stock_endpoint(producto_id: int, request: Request):
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return {"ok": True, "stock": final}
+
+
+@router.post("/productos/importar")
+async def importar_productos_endpoint(request: Request):
+    """body: {"archivo": "stock.xlsx", "contenido": "<base64>",
+              "modo_stock": "fijar" | "sumar", "aplicar": false}
+    Con aplicar=false devuelve la vista previa sin tocar la base."""
+    await verificar_api_key(request)
+    import base64
+    import binascii
+
+    import importacion
+    body = await request.json()
+    modo = body.get("modo_stock") or "fijar"
+    if modo not in ("fijar", "sumar"):
+        raise HTTPException(status_code=400, detail="modo_stock debe ser 'fijar' o 'sumar'")
+    try:
+        contenido = base64.b64decode(str(body.get("contenido") or ""), validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(status_code=400, detail="Contenido del archivo inválido")
+    archivo = str(body.get("archivo") or "archivo.csv")
+    try:
+        if body.get("aplicar"):
+            return await importacion.aplicar(archivo, contenido, modo)
+        return await importacion.analizar(archivo, contenido, modo)
+    except importacion.ErrorImportacion as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/productos/exportar")
+async def exportar_productos(formato: str = "xlsx"):
+    """Lista de productos con su stock, en el mismo formato que la importación:
+    se edita en Excel y se vuelve a importar."""
+    import importacion
+    from fastapi.responses import Response
+    fecha = __import__("pedidos").hoy_local().isoformat()
+    if formato == "csv":
+        datos, tipo, ext = await importacion.exportar_csv(), "text/csv; charset=utf-8", "csv"
+    else:
+        datos = await importacion.exportar_xlsx()
+        tipo, ext = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx"
+    return Response(datos, media_type=tipo,
+                    headers={"Content-Disposition": f'attachment; filename="productos-{fecha}.{ext}"'})
+
+
+@router.get("/productos/plantilla")
+async def plantilla_productos():
+    import importacion
+    from fastapi.responses import Response
+    return Response(importacion.PLANTILLA_CSV.encode("utf-8-sig"), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": 'attachment; filename="plantilla-productos.csv"'})
 
 
 @router.get("/stock/movimientos")

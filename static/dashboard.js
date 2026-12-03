@@ -1043,6 +1043,96 @@ async function ajustarStock(id, modo) {
   }
 }
 
+// ── IMPORTAR / EXPORTAR PRODUCTOS ────────────────────────────────────────────
+let _importacion = null;  // { archivo, contenido (base64) }
+
+function abrirImportacion() {
+  document.getElementById('panel-importar').style.display = '';
+  cerrarFormProducto();
+}
+
+function cerrarImportacion() {
+  document.getElementById('panel-importar').style.display = 'none';
+  document.getElementById('imp-archivo').value = '';
+  document.getElementById('imp-preview').innerHTML = '';
+  document.getElementById('imp-estado').textContent = '';
+  document.getElementById('imp-aplicar').disabled = true;
+  _importacion = null;
+}
+
+function _leerBase64(file) {
+  return new Promise((resolve, reject) => {
+    const lector = new FileReader();
+    lector.onload = () => resolve(String(lector.result).split(',', 2)[1] || '');
+    lector.onerror = () => reject(new Error('No se pudo leer el archivo'));
+    lector.readAsDataURL(file);
+  });
+}
+
+const _ACCION_IMP = {
+  crear:       { label: 'Nuevo',       cls: 'badge-success' },
+  actualizar:  { label: 'Actualiza',   cls: 'badge-primary' },
+  sin_cambios: { label: 'Sin cambios', cls: 'badge-light' },
+  error:       { label: 'Error',       cls: 'badge-danger' },
+};
+
+function _pintarImportacion(r, aplicada) {
+  const s = r.resumen;
+  document.getElementById('imp-estado').innerHTML = (aplicada ? '<strong>Importación aplicada:</strong> ' : '<strong>Vista previa:</strong> ')
+    + `${s.crear} nuevos · ${s.actualizar} actualizados · ${s.sin_cambios} sin cambios`
+    + (s.error ? ` · <span class="text-danger">${s.error} con error (se saltean)</span>` : '');
+  document.getElementById('imp-preview').innerHTML = `
+    <table class="table table-sm small mb-0">
+      <thead><tr><th>Fila</th><th>Producto</th><th></th><th>Cambios</th></tr></thead>
+      <tbody>${r.filas.map(f => {
+        const a = _ACCION_IMP[f.accion] || { label: f.accion, cls: 'badge-light' };
+        return `<tr><td>${f.fila}</td><td>${escHtml(f.nombre || '—')}</td>
+          <td><span class="badge ${a.cls}">${a.label}</span></td>
+          <td>${f.error ? `<span class="text-danger">${escHtml(f.error)}</span>` : escHtml((f.cambios || []).join(' · '))}</td></tr>`;
+      }).join('')}</tbody>
+    </table>`;
+  document.getElementById('imp-aplicar').disabled = aplicada || !(s.crear + s.actualizar);
+}
+
+async function previsualizarImportacion() {
+  const input = document.getElementById('imp-archivo');
+  const estado = document.getElementById('imp-estado');
+  document.getElementById('imp-aplicar').disabled = true;
+  document.getElementById('imp-preview').innerHTML = '';
+  if (!input.files.length) return;
+  const file = input.files[0];
+  if (file.size > 5 * 1024 * 1024) { estado.textContent = 'El archivo supera los 5 MB.'; return; }
+  estado.textContent = 'Leyendo archivo...';
+  try {
+    _importacion = { archivo: file.name, contenido: await _leerBase64(file) };
+    const r = await _postConfig('/productos/importar', {
+      ..._importacion, modo_stock: document.getElementById('imp-modo').value, aplicar: false });
+    _pintarImportacion(r, false);
+  } catch (e) {
+    estado.textContent = 'No se pudo leer: ' + e.message;
+  }
+}
+
+async function aplicarImportacion() {
+  if (!_importacion) return;
+  const estado = document.getElementById('imp-estado');
+  const boton = document.getElementById('imp-aplicar');
+  boton.disabled = true;
+  estado.textContent = 'Aplicando...';
+  try {
+    const r = await _postConfig('/productos/importar', {
+      ..._importacion, modo_stock: document.getElementById('imp-modo').value, aplicar: true });
+    _pintarImportacion(r, true);
+    _importacion = null;
+    document.getElementById('imp-archivo').value = '';
+    await cargarProductos();
+    cargarMovimientos();
+  } catch (e) {
+    estado.textContent = 'Error aplicando la importación: ' + e.message;
+    boton.disabled = false;
+  }
+}
+
 const _MOTIVO_STOCK = { ingreso: 'Ingreso', ajuste: 'Ajuste', venta: 'Venta', devolucion: 'Devolución' };
 
 async function cargarMovimientos() {

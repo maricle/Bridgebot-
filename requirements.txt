@@ -6,3 +6,5 @@ python-dotenv>=1.0.0
 tenacity>=8.2.0
 aiofiles>=23.0.0
 pypdf>=4.2.0
+openpyxl>=3.1.0
+xlrd>=2.0.1

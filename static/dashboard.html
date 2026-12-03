@@ -217,10 +217,39 @@
               <h6 class="m-0 font-weight-bold text-primary">Productos</h6>
               <div class="d-flex align-items-center" style="gap:.6rem">
                 <label class="small mb-0"><input type="checkbox" id="ver-inactivos" onchange="cargarProductos()"> Ver ocultos</label>
+                <div class="btn-group btn-group-sm">
+                  <a class="btn btn-outline-primary" href="/productos/exportar?formato=xlsx" title="Lista de productos con su stock, para actualizar en Excel y volver a importar"><i class="fas fa-file-excel"></i> Exportar</a>
+                  <a class="btn btn-outline-primary" href="/productos/exportar?formato=csv" title="Lo mismo en CSV">CSV</a>
+                </div>
+                <button class="btn btn-outline-primary btn-sm" onclick="abrirImportacion()"><i class="fas fa-file-import"></i> Importar</button>
                 <button class="btn btn-primary btn-sm" onclick="nuevoProducto()"><i class="fas fa-plus"></i> Nuevo producto</button>
               </div>
             </div>
             <div class="card-body">
+              <div id="panel-importar" class="producto-form" style="display:none">
+                <div class="d-flex justify-content-between align-items-start flex-wrap mb-2" style="gap:.5rem">
+                  <div class="small">
+                    <strong>Importar productos y stock</strong> desde .xlsx, .xls o .csv. Columnas: <code>nombre</code> (obligatoria),
+                    <code>categoria</code>, <code>precio</code>, <code>stock</code>, <code>stock_minimo</code>, <code>descripcion</code>.
+                    Los productos se buscan por nombre: si existen se actualizan, si no se crean. Una celda vacía no cambia el dato.
+                    <a href="/productos/plantilla">Descargar plantilla</a> · o usá <em>Exportar</em> y editá ese archivo.
+                  </div>
+                  <button class="btn btn-sm btn-link text-secondary" onclick="cerrarImportacion()">Cerrar</button>
+                </div>
+                <div class="form-row align-items-end">
+                  <div class="col-md-5 mb-2"><input type="file" id="imp-archivo" class="form-control-file" accept=".csv,.xlsx,.xls,.txt" onchange="previsualizarImportacion()"></div>
+                  <div class="col-md-4 mb-2"><label class="small mb-0">La columna stock…</label>
+                    <select id="imp-modo" class="form-control form-control-sm" onchange="previsualizarImportacion()">
+                      <option value="fijar">es el stock actual (recuento) — lo reemplaza</option>
+                      <option value="sumar">es lo que ingresó — se suma al stock</option>
+                    </select></div>
+                  <div class="col-md-3 mb-2 text-right">
+                    <button class="btn btn-success btn-sm" id="imp-aplicar" onclick="aplicarImportacion()" disabled>Aplicar importación</button>
+                  </div>
+                </div>
+                <p class="small mb-1" id="imp-estado"></p>
+                <div id="imp-preview" class="table-responsive" style="max-height:320px; overflow-y:auto"></div>
+              </div>
               <p class="text-muted small mb-2">El bot usa esta lista como catálogo y precios (en lugar de precios.md) apenas hay al menos un producto cargado. Los productos sin stock se ofrecen como no disponibles.</p>
 
               <div id="form-producto" class="producto-form" style="display:none">
