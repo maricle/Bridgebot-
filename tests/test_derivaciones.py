@@ -195,6 +195,8 @@ def _odoo_falso(llamadas):
         llamadas.append((model, method, args, kwargs or {}))
         if model == "ir.model":
             return [77]
+        if model == "ir.model.data":
+            return [{"id": 1, "res_id": 4}]
         if model == "res.users":
             return [{"id": 10, "partner_id": [38911, "Juanjo"]}]
         return 1
@@ -214,6 +216,7 @@ async def test_avisar_derivacion_crea_tarea_y_notifica_al_usuario():
     actividad = next(a[0] for m, met, a, k in llamadas if m == "mail.activity" and met == "create")
     assert actividad["res_model_id"] == 77 and actividad["res_id"] == 321
     assert actividad["user_id"] == 10
+    assert actividad["activity_type_id"] == 4  # To-Do
     assert actividad["summary"] == "Derivado por el bot: X — Ana"
     assert "&lt;grande&gt;" in actividad["note"] and "<br/>" in actividad["note"]
     assert len(actividad["date_deadline"]) == 10

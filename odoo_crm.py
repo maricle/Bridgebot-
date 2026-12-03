@@ -629,16 +629,23 @@ async def avisar_derivacion(lead_id: int, titulo: str, detalle: str) -> bool:
         async with _sesion() as (client, uid):
             modelo = await _execute_kw(client, uid, "ir.model", "search",
                                        [[["model", "=", "crm.lead"]]], {"limit": 1})
+            # Sin tipo explícito Odoo usa el primero de la lista ("Email"): pedir To-Do.
+            todo = await _execute_kw(client, uid, "ir.model.data", "search_read",
+                                     [[["module", "=", "mail"], ["name", "=", "mail_activity_data_todo"]]],
+                                     {"fields": ["res_id"], "limit": 1})
             for usuario in usuarios:
                 try:
-                    await _execute_kw(client, uid, "mail.activity", "create", [{
+                    vals = {
                         "res_model_id": modelo[0],
                         "res_id": lead_id,
                         "user_id": usuario,
                         "summary": titulo[:250],
                         "note": nota,
                         "date_deadline": hoy,
-                    }])
+                    }
+                    if todo:
+                        vals["activity_type_id"] = todo[0]["res_id"]
+                    await _execute_kw(client, uid, "mail.activity", "create", [vals])
                 except Exception as e:
                     ok = False
                     log.warning("No se pudo crear la actividad de derivación (lead %s, usuario %s): %s",
