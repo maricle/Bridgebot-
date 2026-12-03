@@ -196,3 +196,15 @@ a { color: var(--accent); }
 .sabor-chip.agotado { background: #f1f1f4; color: #858796; border: 1px solid #d1d3e2; text-decoration: line-through; }
 .sabor-chip .fa-times { opacity: .5; }
 .sabor-chip .fa-times:hover { opacity: 1; }
+
+/* ── Logo BridgeBot en el encabezado de la sidebar, con el cliente abajo ── */
+.sidebar .sidebar-brand.brand-logo {
+  height: auto; padding: 1rem .75rem .8rem;
+  display: flex; flex-direction: column; align-items: center; gap: .45rem;
+  text-transform: none;
+}
+.brand-logo-placa { background: #fff; border-radius: .5rem; padding: .45rem .7rem; display: block; width: 100%; max-width: 11rem; }
+.brand-logo-placa img { display: block; width: 100%; height: auto; }
+.brand-cliente { color: rgba(255,255,255,.85); font-size: .8rem; font-weight: 600; letter-spacing: .02em; text-align: center; line-height: 1.2; }
+.sidebar.toggled .brand-logo-placa { padding: .3rem; max-width: 4.5rem; }
+.sidebar.toggled .brand-cliente { font-size: .62rem; }

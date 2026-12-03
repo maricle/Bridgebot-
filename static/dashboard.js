@@ -392,7 +392,7 @@ async function cargarBranding() {
     const d = await res.json();
     if (d.nombre) {
       document.getElementById('page-title').textContent = `BridgeBot Dashboard — ${d.nombre}`;
-      document.getElementById('app-title').textContent = `BridgeBot — ${d.nombre}`;
+      document.getElementById('app-title').textContent = d.nombre;
     }
     if (d.color) {
       document.documentElement.style.setProperty('--accent', d.color);
