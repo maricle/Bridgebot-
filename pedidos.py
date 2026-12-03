@@ -7,6 +7,8 @@ Flujo:
 2. La sucursal lo gestiona desde la pestaña Pedidos del /dashboard:
    nuevo → confirmado → listo (para retirar / en camino) → entregado, o cancelado.
 3. Al pasar a "confirmado" y a "listo" se le avisa al cliente por su canal.
+4. Al confirmar se descuenta el stock de los productos vinculados (catalogo.py);
+   si después se cancela, el stock vuelve.
 """
 
 import json
@@ -18,9 +20,9 @@ import httpx
 import instagram
 import whatsapp
 from db import (ESTADOS_PEDIDO, actualizar_estado_pedido, crear_pedido,
-                guardar_mensaje, obtener_canonical_id, obtener_datos_cliente,
-                obtener_pedido, pedido_reciente, pedidos_de_usuario,
-                pedidos_en_periodo)
+                descontar_stock_pedido, guardar_mensaje, obtener_canonical_id,
+                obtener_datos_cliente, obtener_pedido, pedido_reciente,
+                pedidos_de_usuario, pedidos_en_periodo, reponer_stock_pedido)
 
 log = logging.getLogger(__name__)
 
@@ -32,7 +34,7 @@ Respondé SOLO con un JSON válido con este formato exacto (sin explicaciones):
   "nombre": "nombre del cliente o null",
   "telefono": "teléfono o WhatsApp del cliente o null",
   "items": [
-    {"producto": "ej. Helado 1 kg", "cantidad": 1, "detalle": "sabores u otras aclaraciones, o vacío", "precio_unitario": 0}
+    {"producto_id": 0, "producto": "ej. Helado 1 kg", "cantidad": 1, "detalle": "sabores u otras aclaraciones, o vacío", "precio_unitario": 0}
   ],
   "total": 0,
   "entrega": "retiro" o "delivery",
@@ -47,6 +49,10 @@ después de que el bot le mostró un resumen ("sí", "dale", "confirmo", "correc
 Precios: usá SOLO los precios que el bot informó en la conversación. Si un
 precio no se informó, poné 0 — nunca lo inventes. "total" es el total que el bot
 informó; si no informó ninguno, la suma de cantidad × precio_unitario.
+
+Si se incluye un [Catálogo], "producto_id" es el id del producto del catálogo que
+corresponde a cada item (0 si ninguno corresponde) y "producto" su nombre tal
+cual figura ahí.
 
 Si hay datos conocidos marcados con [Nombre conocido] o [Teléfono conocido],
 usarlos salvo que el cliente haya dado datos distintos en la conversación.
@@ -118,7 +124,12 @@ def _normalizar_items(items) -> list[dict]:
             precio = float(it.get("precio_unitario") or 0)
         except (TypeError, ValueError):
             precio = 0
+        try:
+            producto_id = int(it.get("producto_id") or 0)
+        except (TypeError, ValueError):
+            producto_id = 0
         normalizados.append({
+            "producto_id": producto_id,
             "producto": str(it["producto"]).strip(),
             "cantidad": int(cantidad) if cantidad.is_integer() else cantidad,
             "detalle": str(it.get("detalle") or "").strip(),
@@ -146,6 +157,11 @@ async def intentar_crear_pedido(user_id: str, canal: str, historial: list,
         if telefono_conocido:
             prefijo += f"[Teléfono conocido del cliente: {telefono_conocido}]\n"
 
+        from catalogo import contexto_extraccion
+        catalogo_txt = await contexto_extraccion()
+        if catalogo_txt:
+            prefijo = f"[Catálogo]\n{catalogo_txt}\n[Fin del catálogo]\n\n" + prefijo
+
         conversacion = prefijo + "\n".join(
             f"{'Cliente' if m['role'] == 'user' else 'Bot'}: {m['content']}"
             for m in historial[-20:]
@@ -166,6 +182,8 @@ async def intentar_crear_pedido(user_id: str, canal: str, historial: list,
         if not items:
             log.warning("Extracción marcó tiene_pedido=true sin items — no se crea (canonical=%s)", canonical_id)
             return 0
+        from catalogo import vincular_items
+        items = await vincular_items(items)
 
         try:
             total = float(datos.get("total") or 0)
@@ -214,9 +232,11 @@ def _mensaje_para_estado(pedido: dict, estado: str) -> str:
 
 
 async def cambiar_estado(pedido_id: int, estado: str) -> dict:
-    """Cambia el estado del pedido y, si corresponde, avisa al cliente.
-    Devuelve {"ok", "pedido", "aviso"} — aviso es "enviado", "fallido" o ""
-    (sin aviso para ese estado). Lanza ValueError si el estado es inválido o
+    """Cambia el estado del pedido, mueve el stock y, si corresponde, avisa al cliente.
+    Devuelve {"ok", "pedido", "aviso", "stock"} — aviso es "enviado", "fallido"
+    o "" (sin aviso para ese estado); stock es la lista de productos movidos.
+    El stock se descuenta al pasar a confirmado/listo/entregado (una sola vez)
+    y se repone al cancelar. Lanza ValueError si el estado es inválido o
     el pedido no existe."""
     if estado not in ESTADOS_PEDIDO:
         raise ValueError(f"Estado inválido: {estado}")
@@ -226,6 +246,13 @@ async def cambiar_estado(pedido_id: int, estado: str) -> dict:
 
     await actualizar_estado_pedido(pedido_id, estado)
     pedido["estado"] = estado
+
+    if estado == "cancelado":
+        movidos = await reponer_stock_pedido(pedido_id)
+    elif estado in ("confirmado", "listo", "entregado"):
+        movidos = await descontar_stock_pedido(pedido_id)
+    else:
+        movidos = []
 
     aviso = ""
     mensaje = _mensaje_para_estado(pedido, estado)
@@ -246,8 +273,8 @@ async def cambiar_estado(pedido_id: int, estado: str) -> dict:
         else:
             log.warning("No se pudo avisar al cliente el estado del pedido #%s (¿fuera de la ventana de 24hs?)", pedido_id)
 
-    log.info("Pedido #%s → %s (aviso: %s)", pedido_id, estado, aviso or "—")
-    return {"ok": True, "pedido": pedido, "aviso": aviso}
+    log.info("Pedido #%s → %s (aviso: %s, stock movido: %d)", pedido_id, estado, aviso or "—", len(movidos))
+    return {"ok": True, "pedido": pedido, "aviso": aviso, "stock": movidos}
 
 
 async def contexto_estado_pedidos(user_id: str) -> str:

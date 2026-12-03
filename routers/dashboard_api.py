@@ -150,6 +150,114 @@ async def cambiar_estado_pedido(pedido_id: int, request: Request):
         raise HTTPException(status_code=400, detail=str(e))
 
 
+# ─── PRODUCTOS, STOCK Y SABORES (catálogo propio sin Odoo) ───────────────────
+
+def _numero(valor, campo: str) -> float:
+    try:
+        return float(valor or 0)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail=f"{campo} debe ser un número")
+
+
+@router.get("/productos")
+async def ver_productos(incluir_inactivos: bool = True):
+    import catalogo
+    from db import listar_productos
+    productos = await listar_productos(incluir_inactivos=incluir_inactivos)
+    return {"productos": productos, "alertas": catalogo.resumen_stock(productos)}
+
+
+@router.post("/productos")
+async def crear_producto_endpoint(request: Request):
+    await verificar_api_key(request)
+    from db import crear_producto
+    body = await request.json()
+    nombre = str(body.get("nombre") or "").strip()
+    if not nombre:
+        raise HTTPException(status_code=400, detail="El nombre es obligatorio")
+    producto_id = await crear_producto(
+        nombre=nombre,
+        categoria=str(body.get("categoria") or "").strip(),
+        descripcion=str(body.get("descripcion") or "").strip(),
+        precio=_numero(body.get("precio"), "precio"),
+        controla_stock=bool(body.get("controla_stock")),
+        stock=_numero(body.get("stock"), "stock"),
+        stock_minimo=_numero(body.get("stock_minimo"), "stock_minimo"),
+    )
+    return {"ok": True, "id": producto_id}
+
+
+@router.post("/productos/{producto_id}")
+async def actualizar_producto_endpoint(producto_id: int, request: Request):
+    await verificar_api_key(request)
+    from db import actualizar_producto, obtener_producto
+    if not await obtener_producto(producto_id):
+        raise HTTPException(status_code=404, detail="Producto no encontrado")
+    body = await request.json()
+    if "nombre" in body and not str(body["nombre"] or "").strip():
+        raise HTTPException(status_code=400, detail="El nombre es obligatorio")
+    for campo in ("precio", "stock_minimo"):
+        if campo in body:
+            body[campo] = _numero(body[campo], campo)
+    await actualizar_producto(producto_id, **body)
+    return {"ok": True, "producto": await obtener_producto(producto_id)}
+
+
+@router.post("/productos/{producto_id}/stock")
+async def ajustar_stock_endpoint(producto_id: int, request: Request):
+    """body: {"modo": "sumar" | "fijar", "cantidad": n, "nota": ""}"""
+    await verificar_api_key(request)
+    from db import ajustar_stock
+    body = await request.json()
+    modo = body.get("modo") or "sumar"
+    if modo not in ("sumar", "fijar"):
+        raise HTTPException(status_code=400, detail="modo debe ser 'sumar' o 'fijar'")
+    try:
+        final = await ajustar_stock(producto_id, _numero(body.get("cantidad"), "cantidad"),
+                                    modo=modo, nota=str(body.get("nota") or "").strip())
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"ok": True, "stock": final}
+
+
+@router.get("/stock/movimientos")
+async def ver_movimientos_stock(producto_id: int = 0, limite: int = 100):
+    from db import listar_movimientos_stock
+    return await listar_movimientos_stock(producto_id=producto_id, limite=min(limite, 500))
+
+
+@router.get("/sabores")
+async def ver_sabores():
+    from db import listar_sabores
+    return await listar_sabores()
+
+
+@router.post("/sabores")
+async def crear_sabor_endpoint(request: Request):
+    await verificar_api_key(request)
+    from db import crear_sabor
+    nombre = str((await request.json()).get("nombre") or "").strip()
+    if not nombre:
+        raise HTTPException(status_code=400, detail="El nombre es obligatorio")
+    return {"ok": True, "id": await crear_sabor(nombre)}
+
+
+@router.post("/sabores/{sabor_id}")
+async def actualizar_sabor_endpoint(sabor_id: int, request: Request):
+    await verificar_api_key(request)
+    from db import actualizar_sabor
+    await actualizar_sabor(sabor_id, bool((await request.json()).get("disponible")))
+    return {"ok": True}
+
+
+@router.post("/sabores/{sabor_id}/eliminar")
+async def eliminar_sabor_endpoint(sabor_id: int, request: Request):
+    await verificar_api_key(request)
+    from db import eliminar_sabor
+    await eliminar_sabor(sabor_id)
+    return {"ok": True}
+
+
 _CONFIG_CLAVES = {
     "SALUDO_BIENVENIDA", "AUTO_RESPUESTA", "ALIAS_TRANSFERENCIA",
     "NOMBRE_NEGOCIO", "DASHBOARD_COLOR", "BOT_NOMBRE", "DIRECCION_NEGOCIO",

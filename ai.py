@@ -238,7 +238,17 @@ async def generar_respuesta(user_id: str, mensaje: str, canal: str = "instagram"
     areas         = detectar_areas(mensaje)
     con_precios   = _pide_precio(mensaje) and not area_bloquea_precios(areas)
     consulta_orden = _consulta_estado_orden(mensaje)
-    system        = get_system_prompt(con_precios=con_precios, canal=canal, areas_detectadas=areas)
+    # Con catálogo propio cargado (PEDIDOS_LOCALES), va siempre al prompt —
+    # precios y stock reales — y reemplaza a precios.md.
+    catalogo_txt = sabores_txt = ""
+    if PEDIDOS_LOCALES:
+        from catalogo import contexto_catalogo, contexto_sabores
+        if not area_bloquea_precios(areas):
+            catalogo_txt = await contexto_catalogo()
+        sabores_txt = await contexto_sabores()
+    system        = get_system_prompt(con_precios=con_precios and not catalogo_txt,
+                                      canal=canal, areas_detectadas=areas)
+    system       += catalogo_txt + sabores_txt
 
     if consulta_orden and PEDIDOS_LOCALES:
         from pedidos import contexto_estado_pedidos

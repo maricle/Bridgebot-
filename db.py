@@ -93,6 +93,35 @@ _CREATE_TABLES = [
         creado_en       TIMESTAMPTZ DEFAULT now(),
         actualizado_en  TIMESTAMPTZ DEFAULT now()
     )""",
+    """CREATE TABLE IF NOT EXISTS productos (
+        id              SERIAL PRIMARY KEY,
+        nombre          TEXT NOT NULL,
+        categoria       TEXT DEFAULT '',
+        descripcion     TEXT DEFAULT '',
+        precio          DOUBLE PRECISION DEFAULT 0,
+        controla_stock  INTEGER DEFAULT 0,
+        stock           DOUBLE PRECISION DEFAULT 0,
+        stock_minimo    DOUBLE PRECISION DEFAULT 0,
+        activo          INTEGER DEFAULT 1,
+        creado_en       TIMESTAMPTZ DEFAULT now(),
+        actualizado_en  TIMESTAMPTZ DEFAULT now()
+    )""",
+    """CREATE TABLE IF NOT EXISTS movimientos_stock (
+        id           SERIAL PRIMARY KEY,
+        producto_id  INTEGER NOT NULL,
+        cantidad     DOUBLE PRECISION NOT NULL,
+        motivo       TEXT NOT NULL,
+        pedido_id    INTEGER DEFAULT 0,
+        nota         TEXT DEFAULT '',
+        stock_final  DOUBLE PRECISION DEFAULT 0,
+        creado_en    TIMESTAMPTZ DEFAULT now()
+    )""",
+    """CREATE TABLE IF NOT EXISTS sabores (
+        id          SERIAL PRIMARY KEY,
+        nombre      TEXT NOT NULL UNIQUE,
+        disponible  INTEGER DEFAULT 1,
+        creado_en   TIMESTAMPTZ DEFAULT now()
+    )""",
 ]
 
 _ALTER_COLUMNS = [
@@ -106,6 +135,7 @@ _ALTER_COLUMNS = [
     "ALTER TABLE archivos ADD COLUMN IF NOT EXISTS datos_comprobante TEXT    DEFAULT ''",
     "ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS ultima_orden_id  INTEGER DEFAULT 0",
     "ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS ultima_orden_nro TEXT    DEFAULT ''",
+    "ALTER TABLE pedidos  ADD COLUMN IF NOT EXISTS stock_descontado INTEGER DEFAULT 0",
 ]
 
 
@@ -837,3 +867,214 @@ async def pedidos_en_periodo(desde, hasta) -> list[dict]:
         (ZONA_HORARIA, desde, hasta),
     )
     return [_pedido_a_dict(r) for r in rows]
+
+
+# ─── PRODUCTOS, STOCK Y SABORES (catálogo propio sin Odoo) ────────────────────
+
+_CAMPOS_PRODUCTO = ("nombre", "categoria", "descripcion", "precio",
+                    "controla_stock", "stock_minimo", "activo")
+
+
+def _producto_a_dict(row: dict) -> dict:
+    row["controla_stock"] = bool(row.get("controla_stock"))
+    row["activo"] = bool(row.get("activo"))
+    return row
+
+
+async def listar_productos(incluir_inactivos: bool = False) -> list[dict]:
+    filtro = "" if incluir_inactivos else "WHERE activo = 1"
+    rows = await _query(f"SELECT * FROM productos {filtro} ORDER BY categoria, nombre")
+    return [_producto_a_dict(r) for r in rows]
+
+
+async def obtener_producto(producto_id: int) -> dict | None:
+    rows = await _query("SELECT * FROM productos WHERE id = ?", (producto_id,))
+    return _producto_a_dict(rows[0]) if rows else None
+
+
+async def crear_producto(nombre: str, categoria: str = "", descripcion: str = "",
+                         precio: float = 0, controla_stock: bool = False,
+                         stock: float = 0, stock_minimo: float = 0) -> int:
+    """Crea el producto. Si controla stock y arranca con stock > 0, queda
+    registrado como un movimiento de 'ingreso' para que el historial cierre."""
+    async with _pool.acquire() as conn:
+        async with conn.transaction():
+            producto_id = await conn.fetchval(
+                _pg("""INSERT INTO productos (nombre, categoria, descripcion, precio,
+                                              controla_stock, stock, stock_minimo)
+                       VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id"""),
+                nombre, categoria, descripcion, float(precio or 0),
+                1 if controla_stock else 0, float(stock or 0), float(stock_minimo or 0),
+            )
+            if controla_stock and stock:
+                await conn.execute(
+                    _pg("""INSERT INTO movimientos_stock (producto_id, cantidad, motivo, nota, stock_final)
+                           VALUES (?, ?, 'ingreso', 'Stock inicial', ?)"""),
+                    producto_id, float(stock), float(stock),
+                )
+    return producto_id
+
+
+async def actualizar_producto(producto_id: int, **campos):
+    """Actualiza los campos editables del producto (no el stock: ese se mueve
+    solo con ajustar_stock o con los pedidos, para que quede el historial)."""
+    sets, args = [], []
+    for campo in _CAMPOS_PRODUCTO:
+        if campo not in campos:
+            continue
+        valor = campos[campo]
+        if campo in ("controla_stock", "activo"):
+            valor = 1 if valor else 0
+        elif campo in ("precio", "stock_minimo"):
+            valor = float(valor or 0)
+        else:
+            valor = str(valor or "").strip()
+        sets.append(f"{campo} = ?")
+        args.append(valor)
+    if not sets:
+        return
+    args.append(producto_id)
+    await _run(f"UPDATE productos SET {', '.join(sets)}, actualizado_en = now() WHERE id = ?", tuple(args))
+
+
+async def ajustar_stock(producto_id: int, cantidad: float, modo: str = "sumar",
+                        nota: str = "") -> float:
+    """modo 'sumar': suma `cantidad` (ingreso de mercadería; negativo = baja).
+    modo 'fijar': deja el stock en `cantidad` (recuento). Devuelve el stock final.
+    Lanza ValueError si el producto no existe o no controla stock."""
+    async with _pool.acquire() as conn:
+        async with conn.transaction():
+            row = await conn.fetchrow(
+                "SELECT stock, controla_stock FROM productos WHERE id = $1 FOR UPDATE", producto_id,
+            )
+            if not row:
+                raise ValueError(f"Producto {producto_id} no encontrado")
+            if not row["controla_stock"]:
+                raise ValueError("Este producto no tiene control de stock")
+            actual = float(row["stock"] or 0)
+            if modo == "fijar":
+                final, delta, motivo = float(cantidad), float(cantidad) - actual, "ajuste"
+            else:
+                delta = float(cantidad)
+                final, motivo = actual + delta, "ingreso" if delta >= 0 else "ajuste"
+            if delta == 0:
+                return final
+            await conn.execute(
+                "UPDATE productos SET stock = $1, actualizado_en = now() WHERE id = $2", final, producto_id,
+            )
+            await conn.execute(
+                _pg("""INSERT INTO movimientos_stock (producto_id, cantidad, motivo, nota, stock_final)
+                       VALUES (?, ?, ?, ?, ?)"""),
+                producto_id, delta, motivo, nota, final,
+            )
+    return final
+
+
+async def descontar_stock_pedido(pedido_id: int) -> list[dict]:
+    """Descuenta del stock los items del pedido que estén vinculados a un
+    producto con control de stock. Idempotente: si el pedido ya descontó, no
+    hace nada. Devuelve [{producto_id, nombre, cantidad, stock_final}]."""
+    import json
+    movidos = []
+    async with _pool.acquire() as conn:
+        async with conn.transaction():
+            row = await conn.fetchrow(
+                """UPDATE pedidos SET stock_descontado = 1
+                   WHERE id = $1 AND stock_descontado = 0 RETURNING items""", pedido_id,
+            )
+            if not row:
+                return []
+            try:
+                items = json.loads(row["items"] or "[]")
+            except (TypeError, ValueError):
+                items = []
+            por_producto: dict[int, float] = {}
+            for it in items:
+                pid = int(it.get("producto_id") or 0) if isinstance(it, dict) else 0
+                if pid:
+                    por_producto[pid] = por_producto.get(pid, 0) + float(it.get("cantidad") or 0)
+            for pid, cant in sorted(por_producto.items()):
+                prod = await conn.fetchrow(
+                    """UPDATE productos SET stock = stock - $1, actualizado_en = now()
+                       WHERE id = $2 AND controla_stock = 1 RETURNING nombre, stock""", cant, pid,
+                )
+                if not prod:
+                    continue
+                await conn.execute(
+                    _pg("""INSERT INTO movimientos_stock (producto_id, cantidad, motivo, pedido_id, stock_final)
+                           VALUES (?, ?, 'venta', ?, ?)"""),
+                    pid, -cant, pedido_id, prod["stock"],
+                )
+                movidos.append({"producto_id": pid, "nombre": prod["nombre"],
+                                "cantidad": cant, "stock_final": prod["stock"]})
+    return movidos
+
+
+async def reponer_stock_pedido(pedido_id: int) -> list[dict]:
+    """Revierte exactamente lo que descontó el pedido (según sus movimientos de
+    'venta'). Idempotente: si el pedido no había descontado, no hace nada."""
+    movidos = []
+    async with _pool.acquire() as conn:
+        async with conn.transaction():
+            row = await conn.fetchrow(
+                """UPDATE pedidos SET stock_descontado = 0
+                   WHERE id = $1 AND stock_descontado = 1 RETURNING id""", pedido_id,
+            )
+            if not row:
+                return []
+            ventas = await conn.fetch(
+                """SELECT producto_id, SUM(cantidad) AS cantidad FROM movimientos_stock
+                   WHERE pedido_id = $1 AND motivo IN ('venta', 'devolucion')
+                   GROUP BY producto_id ORDER BY producto_id""", pedido_id,
+            )
+            for v in ventas:
+                cant = -float(v["cantidad"] or 0)  # lo neto descontado, en positivo
+                if cant <= 0:
+                    continue
+                prod = await conn.fetchrow(
+                    """UPDATE productos SET stock = stock + $1, actualizado_en = now()
+                       WHERE id = $2 RETURNING nombre, stock""", cant, v["producto_id"],
+                )
+                if not prod:
+                    continue
+                await conn.execute(
+                    _pg("""INSERT INTO movimientos_stock (producto_id, cantidad, motivo, pedido_id, stock_final)
+                           VALUES (?, ?, 'devolucion', ?, ?)"""),
+                    v["producto_id"], cant, pedido_id, prod["stock"],
+                )
+                movidos.append({"producto_id": v["producto_id"], "nombre": prod["nombre"],
+                                "cantidad": cant, "stock_final": prod["stock"]})
+    return movidos
+
+
+async def listar_movimientos_stock(producto_id: int = 0, limite: int = 100) -> list[dict]:
+    filtro, args = ("WHERE m.producto_id = ?", (producto_id, limite)) if producto_id else ("", (limite,))
+    return await _query(
+        f"""SELECT m.*, p.nombre AS producto FROM movimientos_stock m
+            LEFT JOIN productos p ON p.id = m.producto_id
+            {filtro} ORDER BY m.id DESC LIMIT ?""",
+        args,
+    )
+
+
+async def listar_sabores() -> list[dict]:
+    rows = await _query("SELECT * FROM sabores ORDER BY nombre")
+    for r in rows:
+        r["disponible"] = bool(r.get("disponible"))
+    return rows
+
+
+async def crear_sabor(nombre: str) -> int:
+    """Crea el sabor (disponible). Si ya existía con otro uso de mayúsculas, no duplica."""
+    existentes = await _query("SELECT id FROM sabores WHERE lower(nombre) = lower(?)", (nombre,))
+    if existentes:
+        return existentes[0]["id"]
+    return await _run("INSERT INTO sabores (nombre) VALUES (?) RETURNING id", (nombre,))
+
+
+async def actualizar_sabor(sabor_id: int, disponible: bool):
+    await _run("UPDATE sabores SET disponible = ? WHERE id = ?", (1 if disponible else 0, sabor_id))
+
+
+async def eliminar_sabor(sabor_id: int):
+    await _run("DELETE FROM sabores WHERE id = ?", (sabor_id,))

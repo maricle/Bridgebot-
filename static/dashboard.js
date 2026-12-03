@@ -98,7 +98,7 @@ async function togglePausa() {
 }
 
 // ── TABS ──────────────────────────────────────────────────────────────────────
-const _TAB_TITULOS = { pedidos: 'Pedidos', analytics: 'Analytics', historial: 'Conversaciones', archivos: 'Archivos', config: 'Configuración', webhooks: 'Webhooks', clientes: 'Clientes' };
+const _TAB_TITULOS = { pedidos: 'Pedidos', productos: 'Productos y stock', analytics: 'Analytics', historial: 'Conversaciones', archivos: 'Archivos', config: 'Configuración', webhooks: 'Webhooks', clientes: 'Clientes' };
 
 function switchTab(tab) {
   document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
@@ -113,6 +113,7 @@ function switchTab(tab) {
   if (tab === 'webhooks') pintarUrlsWebhooks();
   if (tab === 'clientes') cargarClientesOdoo(true);
   if (tab === 'pedidos') { cargarPedidos(); cargarResumenPedidos(); }
+  if (tab === 'productos') { cargarProductos(); cargarSabores(); cargarMovimientos(); }
 }
 
 // ── ANALYTICS ─────────────────────────────────────────────────────────────────
@@ -718,6 +719,8 @@ function formatoPesos(n) {
 
 function activarModoPedidos() {
   document.getElementById('navitem-pedidos').style.display = '';
+  document.getElementById('navitem-productos').style.display = '';
+  actualizarBadgeStock();
   // Sin Odoo, la pestaña de clientes sincronizados no tiene datos.
   const cli = document.getElementById('navitem-clientes');
   if (cli) cli.style.display = 'none';
@@ -727,6 +730,7 @@ function activarModoPedidos() {
   if (!_pedidosTimer) _pedidosTimer = setInterval(() => {
     if (document.getElementById('panel-pedidos').classList.contains('active')) cargarPedidos();
     else actualizarBadgePedidos();
+    actualizarBadgeStock();
   }, 30000);
 }
 
@@ -830,6 +834,11 @@ async function cambiarEstadoPedido(id, estado) {
     if (r.aviso === 'enviado') estadoEl.textContent = `Pedido #${id} actualizado — se le avisó al cliente.`;
     else if (r.aviso === 'fallido') estadoEl.textContent = `Pedido #${id} actualizado, pero NO se pudo avisar al cliente (puede estar fuera de la ventana de 24 hs de WhatsApp). Avisale manualmente.`;
     else estadoEl.textContent = `Pedido #${id} actualizado.`;
+    if (r.stock && r.stock.length) {
+      const verbo = estado === 'cancelado' ? 'Stock repuesto' : 'Stock descontado';
+      estadoEl.textContent += ` ${verbo}: ` + r.stock.map(m => `${m.nombre} (quedan ${_cant(m.stock_final)})`).join(', ') + '.';
+      actualizarBadgeStock();
+    }
     await cargarPedidos();
     cargarResumenPedidos();
   } catch (e) {
@@ -852,6 +861,216 @@ async function cargarResumenPedidos() {
       ? d.top_productos.slice(0, 5).map(([prod, n]) => `${escHtml(prod)}: <strong>${n}</strong>`).join('<br>')
       : '—';
   } catch (e) { /* las tarjetas quedan en — */ }
+}
+
+// ── PRODUCTOS Y STOCK ─────────────────────────────────────────────────────────
+let _productos = [];
+
+function _cant(n) {
+  const v = Number(n) || 0;
+  return Number.isInteger(v) ? String(v) : v.toLocaleString('es-AR');
+}
+
+function _pintarAlertasStock(alertas) {
+  const sin = (alertas && alertas.sin_stock) || [];
+  const bajo = (alertas && alertas.stock_bajo) || [];
+  const badge = document.getElementById('badge-stock');
+  const n = sin.length + bajo.length;
+  badge.textContent = n;
+  badge.style.display = n ? '' : 'none';
+  const el = document.getElementById('alertas-stock');
+  const partes = [];
+  if (sin.length) partes.push(`<strong>Sin stock:</strong> ${sin.map(escHtml).join(', ')}`);
+  if (bajo.length) partes.push(`<strong>Stock bajo:</strong> ${bajo.map(escHtml).join(', ')}`);
+  el.innerHTML = partes.join('<br>');
+  el.style.display = partes.length ? '' : 'none';
+}
+
+async function actualizarBadgeStock() {
+  try {
+    const res = await fetch('/productos?incluir_inactivos=false');
+    if (res.ok) _pintarAlertasStock((await res.json()).alertas);
+  } catch (e) { /* silencioso */ }
+}
+
+async function cargarProductos() {
+  const estadoEl = document.getElementById('estado-productos');
+  const inactivos = document.getElementById('ver-inactivos').checked;
+  try {
+    const res = await fetch(`/productos?incluir_inactivos=${inactivos}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const d = await res.json();
+    _productos = d.productos;
+    _pintarAlertasStock(d.alertas);
+    const categorias = [...new Set(_productos.map(p => p.categoria).filter(Boolean))];
+    document.getElementById('lista-categorias').innerHTML = categorias.map(c => `<option value="${escHtml(c)}">`).join('');
+    estadoEl.textContent = _productos.length ? '' : 'Todavía no hay productos. Mientras tanto el bot usa precios.md.';
+    document.getElementById('tabla-productos').innerHTML = _productos.map(renderProducto).join('');
+  } catch (e) {
+    estadoEl.textContent = 'Error cargando productos: ' + e.message;
+  }
+}
+
+function renderProducto(p) {
+  let stock = '<span class="text-muted">sin control</span>';
+  let ajuste = '';
+  if (p.controla_stock) {
+    const cls = p.stock <= 0 ? 'badge-danger' : (p.stock <= p.stock_minimo ? 'badge-warning' : 'badge-success');
+    stock = `<span class="badge ${cls}">${_cant(p.stock)}</span>`;
+    ajuste = `
+      <div class="input-group input-group-sm stock-ajuste">
+        <input type="number" step="any" class="form-control" id="ajuste-${p.id}" placeholder="cant.">
+        <div class="input-group-append">
+          <button class="btn btn-outline-success" title="Sumar al stock (ingreso de mercadería; negativo = baja)" onclick="ajustarStock(${p.id}, 'sumar')">+ Sumar</button>
+          <button class="btn btn-outline-secondary" title="Dejar el stock en este número (recuento)" onclick="ajustarStock(${p.id}, 'fijar')">= Fijar</button>
+        </div>
+      </div>`;
+  }
+  return `
+    <tr class="${p.activo ? '' : 'text-muted producto-oculto'}">
+      <td><strong>${escHtml(p.nombre)}</strong>${p.activo ? '' : ' <span class="badge badge-secondary">oculto</span>'}
+        ${p.descripcion ? `<div class="small text-muted">${escHtml(p.descripcion)}</div>` : ''}</td>
+      <td>${escHtml(p.categoria || '')}</td>
+      <td class="text-right">${formatoPesos(p.precio)}</td>
+      <td>${stock}</td>
+      <td>${ajuste}</td>
+      <td class="text-nowrap">
+        <button class="btn btn-sm btn-link" onclick="editarProducto(${p.id})">Editar</button>
+        <button class="btn btn-sm btn-link text-secondary" onclick="toggleActivoProducto(${p.id}, ${!p.activo})">${p.activo ? 'Ocultar' : 'Mostrar'}</button>
+      </td>
+    </tr>`;
+}
+
+function toggleCamposStock() {
+  const on = document.getElementById('prod-controla').checked;
+  document.querySelectorAll('.campo-stock').forEach(el => el.style.visibility = on ? 'visible' : 'hidden');
+  // El stock de un producto existente se mueve con "Ajustar stock", no desde acá.
+  if (document.getElementById('prod-id').value) document.getElementById('campo-stock-inicial').style.visibility = 'hidden';
+}
+
+function _abrirFormProducto(p) {
+  document.getElementById('prod-id').value = p ? p.id : '';
+  document.getElementById('prod-nombre').value = p ? p.nombre : '';
+  document.getElementById('prod-categoria').value = p ? p.categoria : '';
+  document.getElementById('prod-precio').value = p ? p.precio : '';
+  document.getElementById('prod-descripcion').value = p ? p.descripcion : '';
+  document.getElementById('prod-controla').checked = p ? p.controla_stock : false;
+  document.getElementById('prod-stock').value = 0;
+  document.getElementById('prod-minimo').value = p ? p.stock_minimo : 0;
+  document.getElementById('form-producto').style.display = '';
+  toggleCamposStock();
+  document.getElementById('prod-nombre').focus();
+}
+
+function nuevoProducto() { _abrirFormProducto(null); }
+function editarProducto(id) { _abrirFormProducto(_productos.find(p => p.id === id)); }
+function cerrarFormProducto() { document.getElementById('form-producto').style.display = 'none'; }
+
+async function guardarProducto() {
+  const estadoEl = document.getElementById('estado-productos');
+  const id = document.getElementById('prod-id').value;
+  const body = {
+    nombre: document.getElementById('prod-nombre').value.trim(),
+    categoria: document.getElementById('prod-categoria').value.trim(),
+    precio: document.getElementById('prod-precio').value || 0,
+    descripcion: document.getElementById('prod-descripcion').value.trim(),
+    controla_stock: document.getElementById('prod-controla').checked,
+    stock_minimo: document.getElementById('prod-minimo').value || 0,
+  };
+  if (!body.nombre) { estadoEl.textContent = 'El nombre es obligatorio.'; return; }
+  if (!id) body.stock = document.getElementById('prod-stock').value || 0;
+  try {
+    await _postConfig(id ? `/productos/${id}` : '/productos', body);
+    cerrarFormProducto();
+    estadoEl.textContent = `Producto "${body.nombre}" guardado.`;
+    await cargarProductos();
+    cargarMovimientos();
+  } catch (e) {
+    estadoEl.textContent = 'Error guardando el producto: ' + e.message;
+  }
+}
+
+async function toggleActivoProducto(id, activo) {
+  try {
+    await _postConfig(`/productos/${id}`, { activo });
+    await cargarProductos();
+  } catch (e) {
+    document.getElementById('estado-productos').textContent = 'Error: ' + e.message;
+  }
+}
+
+async function ajustarStock(id, modo) {
+  const estadoEl = document.getElementById('estado-productos');
+  const input = document.getElementById(`ajuste-${id}`);
+  if (input.value === '') { estadoEl.textContent = 'Ingresá una cantidad.'; return; }
+  try {
+    const r = await _postConfig(`/productos/${id}/stock`, { modo, cantidad: input.value });
+    const p = _productos.find(x => x.id === id);
+    estadoEl.textContent = `${p ? p.nombre : 'Producto'}: stock ahora ${_cant(r.stock)}.`;
+    await cargarProductos();
+    cargarMovimientos();
+  } catch (e) {
+    estadoEl.textContent = 'Error ajustando stock: ' + e.message;
+  }
+}
+
+const _MOTIVO_STOCK = { ingreso: 'Ingreso', ajuste: 'Ajuste', venta: 'Venta', devolucion: 'Devolución' };
+
+async function cargarMovimientos() {
+  try {
+    const res = await fetch('/stock/movimientos?limite=50');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const movs = await res.json();
+    document.getElementById('tabla-movimientos').innerHTML = movs.length ? movs.map(m => {
+      let fecha = (m.creado_en || '').slice(0, 16).replace('T', ' ');
+      try {
+        fecha = new Date(m.creado_en).toLocaleString('es-AR', {
+          timeZone: _zonaHoraria, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+      } catch (e) { /* deja el ISO recortado */ }
+      const motivo = (_MOTIVO_STOCK[m.motivo] || m.motivo) + (m.pedido_id ? ` #${m.pedido_id}` : '');
+      const cls = m.cantidad < 0 ? 'text-danger' : 'text-success';
+      return `<tr title="${escHtml(m.nota || '')}"><td>${escHtml(fecha)}</td><td>${escHtml(m.producto || '—')}</td>
+        <td>${escHtml(motivo)}${m.nota ? ' <i class="fas fa-comment-dots text-muted"></i>' : ''}</td>
+        <td class="text-right ${cls}">${m.cantidad > 0 ? '+' : ''}${_cant(m.cantidad)}</td>
+        <td class="text-right">${_cant(m.stock_final)}</td></tr>`;
+    }).join('') : '<tr><td colspan="5" class="text-muted">Sin movimientos todavía.</td></tr>';
+  } catch (e) { /* queda vacío */ }
+}
+
+async function cargarSabores() {
+  try {
+    const res = await fetch('/sabores');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const sabores = await res.json();
+    document.getElementById('lista-sabores').innerHTML = sabores.length ? sabores.map(s => `
+      <span class="sabor-chip ${s.disponible ? 'disponible' : 'agotado'}" title="${s.disponible ? 'Disponible — tocá para marcar agotado' : 'Agotado — tocá para marcar disponible'}"
+            onclick="toggleSabor(${s.id}, ${!s.disponible})">
+        ${escHtml(s.nombre)}${s.disponible ? '' : ' (agotado)'}
+        <i class="fas fa-times ml-1" title="Eliminar" onclick="event.stopPropagation(); eliminarSabor(${s.id})"></i>
+      </span>`).join('') : '<span class="text-muted small">Sin sabores cargados. Si no cargás ninguno, el bot usa los del knowledge.</span>';
+  } catch (e) { /* queda vacío */ }
+}
+
+async function agregarSabor() {
+  const input = document.getElementById('nuevo-sabor');
+  const nombre = input.value.trim();
+  if (!nombre) return;
+  try {
+    await _postConfig('/sabores', { nombre });
+    input.value = '';
+    cargarSabores();
+  } catch (e) { alert('No se pudo agregar el sabor: ' + e.message); }
+}
+
+async function toggleSabor(id, disponible) {
+  try { await _postConfig(`/sabores/${id}`, { disponible }); cargarSabores(); }
+  catch (e) { alert('No se pudo actualizar el sabor: ' + e.message); }
+}
+
+async function eliminarSabor(id) {
+  if (!confirm('¿Eliminar este sabor de la lista?')) return;
+  try { await _postConfig(`/sabores/${id}/eliminar`, {}); cargarSabores(); }
+  catch (e) { alert('No se pudo eliminar el sabor: ' + e.message); }
 }
 
 // ── INIT ──────────────────────────────────────────────────────────────────────

@@ -188,3 +188,11 @@ a { color: var(--accent); }
 .pedido-meta { display: flex; flex-wrap: wrap; gap: 1rem; color: #5a5c69; margin-bottom: .5rem; }
 .pedido-total { font-size: 1.1rem; font-weight: 700; color: #3a3b45; }
 .pedido-acciones { display: flex; flex-wrap: wrap; gap: .3rem; }
+.producto-form { border: 1px solid #e3e6f0; border-radius: .35rem; padding: .8rem 1rem; margin-bottom: 1rem; background: #f8f9fc; }
+.producto-oculto td { opacity: .6; }
+.stock-ajuste { max-width: 260px; flex-wrap: nowrap; }
+.sabor-chip { display: inline-block; padding: .25rem .6rem; margin: 0 .35rem .4rem 0; border-radius: 1rem; font-size: .85rem; cursor: pointer; user-select: none; }
+.sabor-chip.disponible { background: #e3f6ec; color: #13855c; border: 1px solid #1cc88a; }
+.sabor-chip.agotado { background: #f1f1f4; color: #858796; border: 1px solid #d1d3e2; text-decoration: line-through; }
+.sabor-chip .fa-times { opacity: .5; }
+.sabor-chip .fa-times:hover { opacity: 1; }

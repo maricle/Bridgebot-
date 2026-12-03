@@ -26,6 +26,12 @@
         <span class="badge badge-danger ml-1" id="badge-pedidos-nuevos" style="display:none"></span>
       </a>
     </li>
+    <li class="nav-item" id="navitem-productos" style="display:none">
+      <a class="nav-link" href="#" onclick="switchTab('productos'); return false;">
+        <i class="fas fa-fw fa-boxes"></i><span>Productos y stock</span>
+        <span class="badge badge-warning ml-1" id="badge-stock" style="display:none"></span>
+      </a>
+    </li>
     <li class="nav-item active" id="navitem-analytics">
       <a class="nav-link" href="#" onclick="switchTab('analytics'); return false;">
         <i class="fas fa-fw fa-chart-area"></i><span>Analytics</span>
@@ -198,6 +204,88 @@
             <div class="card-body">
               <p class="text-muted small" id="estado-pedidos"></p>
               <div id="lista-pedidos"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ── PRODUCTOS Y STOCK ── -->
+        <div class="tab-panel" id="panel-productos">
+          <div class="alert alert-warning small" id="alertas-stock" style="display:none"></div>
+
+          <div class="card shadow mb-4">
+            <div class="card-header py-3 d-flex justify-content-between align-items-center flex-wrap" style="gap:.5rem">
+              <h6 class="m-0 font-weight-bold text-primary">Productos</h6>
+              <div class="d-flex align-items-center" style="gap:.6rem">
+                <label class="small mb-0"><input type="checkbox" id="ver-inactivos" onchange="cargarProductos()"> Ver ocultos</label>
+                <button class="btn btn-primary btn-sm" onclick="nuevoProducto()"><i class="fas fa-plus"></i> Nuevo producto</button>
+              </div>
+            </div>
+            <div class="card-body">
+              <p class="text-muted small mb-2">El bot usa esta lista como catálogo y precios (en lugar de precios.md) apenas hay al menos un producto cargado. Los productos sin stock se ofrecen como no disponibles.</p>
+
+              <div id="form-producto" class="producto-form" style="display:none">
+                <input type="hidden" id="prod-id">
+                <div class="form-row">
+                  <div class="col-md-4 mb-2"><label class="small mb-0">Nombre *</label>
+                    <input type="text" id="prod-nombre" class="form-control form-control-sm" placeholder="ej. Helado 1 kg"></div>
+                  <div class="col-md-3 mb-2"><label class="small mb-0">Categoría</label>
+                    <input type="text" id="prod-categoria" class="form-control form-control-sm" list="lista-categorias" placeholder="ej. Helado por peso">
+                    <datalist id="lista-categorias"></datalist></div>
+                  <div class="col-md-2 mb-2"><label class="small mb-0">Precio</label>
+                    <input type="number" id="prod-precio" class="form-control form-control-sm" min="0" step="any"></div>
+                  <div class="col-md-3 mb-2"><label class="small mb-0">Descripción (la ve el bot)</label>
+                    <input type="text" id="prod-descripcion" class="form-control form-control-sm" placeholder="ej. hasta 4 sabores"></div>
+                </div>
+                <div class="form-row align-items-end">
+                  <div class="col-md-3 mb-2"><label class="small mb-0">
+                    <input type="checkbox" id="prod-controla" onchange="toggleCamposStock()"> Controlar stock</label></div>
+                  <div class="col-md-2 mb-2 campo-stock" id="campo-stock-inicial"><label class="small mb-0">Stock inicial</label>
+                    <input type="number" id="prod-stock" class="form-control form-control-sm" step="any" value="0"></div>
+                  <div class="col-md-2 mb-2 campo-stock"><label class="small mb-0">Avisar si baja de</label>
+                    <input type="number" id="prod-minimo" class="form-control form-control-sm" step="any" value="0"></div>
+                  <div class="col-md-5 mb-2 text-right">
+                    <button class="btn btn-secondary btn-sm" onclick="cerrarFormProducto()">Cancelar</button>
+                    <button class="btn btn-success btn-sm" onclick="guardarProducto()">Guardar</button>
+                  </div>
+                </div>
+              </div>
+
+              <p class="text-muted small" id="estado-productos"></p>
+              <div class="table-responsive">
+                <table class="table table-bordered table-sm" width="100%" cellspacing="0">
+                  <thead><tr><th>Producto</th><th>Categoría</th><th class="text-right">Precio</th><th>Stock</th><th>Ajustar stock</th><th></th></tr></thead>
+                  <tbody id="tabla-productos"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div class="row">
+            <div class="col-lg-6 mb-4">
+              <div class="card shadow h-100">
+                <div class="card-header py-3"><h6 class="m-0 font-weight-bold text-primary">Sabores</h6></div>
+                <div class="card-body">
+                  <p class="text-muted small mb-2">Tocá un sabor para marcarlo agotado / disponible. El bot no ofrece los agotados.</p>
+                  <div class="input-group input-group-sm mb-3">
+                    <input type="text" id="nuevo-sabor" class="form-control" placeholder="Nuevo sabor" onkeydown="if(event.key==='Enter') agregarSabor()">
+                    <div class="input-group-append"><button class="btn btn-primary" onclick="agregarSabor()">Agregar</button></div>
+                  </div>
+                  <div id="lista-sabores"></div>
+                </div>
+              </div>
+            </div>
+            <div class="col-lg-6 mb-4">
+              <div class="card shadow h-100">
+                <div class="card-header py-3"><h6 class="m-0 font-weight-bold text-primary">Últimos movimientos de stock</h6></div>
+                <div class="card-body">
+                  <div class="table-responsive" style="max-height:360px; overflow-y:auto">
+                    <table class="table table-sm small mb-0">
+                      <thead><tr><th>Fecha</th><th>Producto</th><th>Motivo</th><th class="text-right">Cant.</th><th class="text-right">Queda</th></tr></thead>
+                      <tbody id="tabla-movimientos"></tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </div>
