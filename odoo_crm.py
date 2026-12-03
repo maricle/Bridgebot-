@@ -746,3 +746,102 @@ async def validar_usuario(email: str, telefono: str) -> dict | None:
     except Exception as e:
         log.error("Error validando usuario de Telegram (%s): %s", email, e)
         return None
+
+
+# ─── CATÁLOGO (productos con precio que ve el bot) ────────────────────────────
+
+_CODIGO_EN_NOMBRE = re.compile(r"^\s*\[[^\]]*\]\s*")
+
+
+async def _ids_categorias(client, uid, modelo: str, nombres: list[str]) -> list[int]:
+    """Ids de las categorías (web: product.public.category, internas: product.category)
+    cuyo nombre o ruta completa ("Padre / Hija") coincide, sin distinguir mayúsculas."""
+    if not nombres:
+        return []
+    cats = await _execute_kw(client, uid, modelo, "search_read",
+                             [[]], {"fields": ["id", "name", "display_name"]})
+    buscados = {n.strip().lower() for n in nombres}
+    return [c["id"] for c in cats
+            if (c.get("name") or "").lower() in buscados or (c.get("display_name") or "").lower() in buscados]
+
+
+def _iva_de_impuestos(taxes: list[dict], iva_defecto: float) -> float:
+    """% de IVA a sumar al precio de lista. Un producto compartido entre empresas
+    trae el IVA de cada una (ej. Taller e Oficina): se toma el de una sola empresa,
+    no la suma de todas."""
+    if not taxes:
+        return iva_defecto
+    if any(t.get("price_include") for t in taxes):
+        return 0.0  # el precio de lista ya incluye el impuesto
+    por_empresa: dict = {}
+    for t in taxes:
+        if t.get("amount_type") == "percent":
+            empresa = (t.get("company_id") or [0])[0] if isinstance(t.get("company_id"), list) else t.get("company_id")
+            por_empresa[empresa] = por_empresa.get(empresa, 0.0) + float(t["amount"])
+    return max(por_empresa.values()) if por_empresa else iva_defecto
+
+
+async def leer_catalogo(cfg: dict) -> list[dict] | None:
+    """Productos vendibles con precio según la configuración "catalogo_odoo" del
+    knowledge. Devuelve [{id, nombre, codigo, precio (sin IVA), iva (%), categoria}]
+    o None si Odoo no responde.
+
+    Filtros: "categorias_web"/"excluir_categorias_web" (categorías de la tienda web)
+    y "categorias"/"excluir_categorias" (categorías internas de producto de Odoo,
+    incluyen sus subcategorías)."""
+    iva_defecto = float(cfg.get("iva_por_defecto", 21) or 0)
+    precio_minimo = float(cfg.get("precio_minimo", 100) or 0)
+    try:
+        async with _sesion() as (client, uid):
+            dominio: list = [["sale_ok", "=", True]]
+            if cfg.get("solo_publicados", True):
+                dominio.append(["is_published", "=", True])
+            for clave, modelo, campo in (("categorias_web", "product.public.category", "public_categ_ids"),
+                                         ("categorias", "product.category", "categ_id")):
+                if cfg.get(clave):
+                    incluir = await _ids_categorias(client, uid, modelo, cfg[clave])
+                    if not incluir:
+                        log.warning("Catálogo: ninguna categoría coincide con %s=%s", clave, cfg[clave])
+                        return []
+                    dominio.append([campo, "child_of", incluir])
+                excluir = await _ids_categorias(client, uid, modelo, cfg.get(f"excluir_{clave}") or [])
+                if excluir:
+                    dominio.append("!")
+                    dominio.append([campo, "child_of", excluir])
+
+            filas = await _execute_kw(client, uid, "product.product", "search_read", [dominio], {
+                "fields": ["id", "display_name", "default_code", "lst_price", "taxes_id",
+                           "public_categ_ids", "categ_id"],
+                "limit": 2000,
+            })
+            impuestos = {t["id"]: t for t in await _execute_kw(
+                client, uid, "account.tax", "search_read", [[["type_tax_use", "=", "sale"]]],
+                {"fields": ["id", "amount", "amount_type", "price_include", "company_id"]},
+            )}
+            cats = {c["id"]: c["name"] for c in await _execute_kw(
+                client, uid, "product.public.category", "search_read", [[]], {"fields": ["id", "name"]},
+            )}
+    except _OdooNoDisponible:
+        log.warning("Odoo no disponible — catálogo no actualizado")
+        return None
+    except Exception as e:
+        log.error("Error leyendo el catálogo de Odoo: %s", e)
+        return None
+
+    productos = []
+    for f in filas:
+        precio = float(f.get("lst_price") or 0)
+        if precio < precio_minimo:
+            continue
+        taxes = [impuestos[t] for t in f.get("taxes_id") or [] if t in impuestos]
+        categorias = [cats[c] for c in f.get("public_categ_ids") or [] if c in cats]
+        categ_interna = f.get("categ_id")[1] if isinstance(f.get("categ_id"), list) else ""
+        productos.append({
+            "id": f["id"],
+            "nombre": _CODIGO_EN_NOMBRE.sub("", f.get("display_name") or "").strip(),
+            "codigo": f.get("default_code") or "",
+            "precio": precio,
+            "iva": _iva_de_impuestos(taxes, iva_defecto),
+            "categoria": categorias[0] if categorias else (categ_interna or "Otros"),
+        })
+    return productos
