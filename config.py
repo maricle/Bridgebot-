@@ -119,6 +119,7 @@ async def recargar_configuracion():
     vez que se guarda algo desde el panel — nunca desde el hot path por mensaje."""
     global SALUDO, ALIAS_TRANSFERENCIA, AUTO_RESPUESTA, NOMBRE_NEGOCIO, DASHBOARD_COLOR
     global BOT_NOMBRE, DIRECCION_NEGOCIO, SUCURSALES
+    global DERIVAR_AL_CONFIRMAR, MSG_DERIVACION_PEDIDO
     from db import obtener_config_todas
     overrides = await obtener_config_todas()
 
@@ -138,6 +139,10 @@ async def recargar_configuracion():
         DIRECCION_NEGOCIO = overrides["config:DIRECCION_NEGOCIO"]
     if "config:SUCURSALES" in overrides:
         SUCURSALES = _parsear_sucursales(overrides["config:SUCURSALES"])
+    if "config:DERIVAR_AL_CONFIRMAR" in overrides:
+        DERIVAR_AL_CONFIRMAR = overrides["config:DERIVAR_AL_CONFIRMAR"].lower() == "true"
+    if "config:MSG_DERIVACION_PEDIDO" in overrides:
+        MSG_DERIVACION_PEDIDO = overrides["config:MSG_DERIVACION_PEDIDO"]
 
 
 async def recargar_conocimiento():
@@ -334,6 +339,16 @@ ODOO_URL     = os.environ.get("ODOO_URL", "").rstrip("/")
 # el cliente se guardan en la tabla `pedidos` y se gestionan desde /dashboard.
 # Por defecto se activa cuando no hay Odoo configurado.
 PEDIDOS_LOCALES = os.environ.get("PEDIDOS_LOCALES", "false" if ODOO_URL else "true").lower() == "true"
+
+# Derivación del chat a una persona cuando el cliente confirma el pedido: el bot
+# se pausa en ese chat (el operador arma el pedido y atiende desde el dashboard) y
+# vuelve solo cuando el pedido queda listo / en camino, se entrega o se cancela —
+# o antes, con "Devolver al bot". Editable desde el panel.
+DERIVAR_AL_CONFIRMAR = os.environ.get("DERIVAR_AL_CONFIRMAR", "true").lower() == "true"
+MSG_DERIVACION_PEDIDO = os.environ.get(
+    "MSG_DERIVACION_PEDIDO",
+    "Desde ahora te atiende una persona de la sucursal por este mismo chat 🙌",
+)
 
 # Avisos al cliente cuando la sucursal cambia el estado del pedido desde el panel.
 # Placeholders: {nombre}, {nro}, {total}. Vacío = no se avisa en ese estado.

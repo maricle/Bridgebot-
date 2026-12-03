@@ -22,7 +22,8 @@ import whatsapp
 from db import (ESTADOS_PEDIDO, actualizar_estado_pedido, crear_pedido,
                 descontar_stock_pedido, guardar_mensaje, obtener_canonical_id,
                 obtener_datos_cliente, obtener_pedido, pedido_reciente,
-                pedidos_de_usuario, pedidos_en_periodo, reponer_stock_pedido)
+                pedidos_de_usuario, pedidos_en_periodo, reanudar_usuario,
+                reponer_stock_pedido, tiene_otro_pedido_sin_preparar, usuario_pausado)
 
 log = logging.getLogger(__name__)
 
@@ -232,7 +233,8 @@ def _mensaje_para_estado(pedido: dict, estado: str) -> str:
 
 
 async def cambiar_estado(pedido_id: int, estado: str) -> dict:
-    """Cambia el estado del pedido, mueve el stock y, si corresponde, avisa al cliente.
+    """Cambia el estado del pedido, mueve el stock, avisa al cliente y, si el
+    chat estaba derivado, le devuelve el control al bot al quedar preparado.
     Devuelve {"ok", "pedido", "aviso", "stock"} — aviso es "enviado", "fallido"
     o "" (sin aviso para ese estado); stock es la lista de productos movidos.
     El stock se descuenta al pasar a confirmado/listo/entregado (una sola vez)
@@ -273,8 +275,21 @@ async def cambiar_estado(pedido_id: int, estado: str) -> dict:
         else:
             log.warning("No se pudo avisar al cliente el estado del pedido #%s (¿fuera de la ventana de 24hs?)", pedido_id)
 
+    # El chat se había derivado a la sucursal al confirmar el pedido para que el
+    # operador lo prepare. Cuando ya está preparado (listo / en camino), entregado
+    # o cancelado, el bot vuelve a atender — salvo que el cliente tenga otro
+    # pedido todavía sin preparar.
+    bot_reanudado = False
+    import config as cfg
+    if (estado in ("listo", "entregado", "cancelado") and cfg.DERIVAR_AL_CONFIRMAR
+            and await usuario_pausado(pedido["ig_user_id"])
+            and not await tiene_otro_pedido_sin_preparar(pedido["ig_user_id"], pedido_id)):
+        await reanudar_usuario(pedido["ig_user_id"])
+        bot_reanudado = True
+        log.info("Pedido #%s cerrado — bot reanudado para %s", pedido_id, pedido["ig_user_id"])
+
     log.info("Pedido #%s → %s (aviso: %s, stock movido: %d)", pedido_id, estado, aviso or "—", len(movidos))
-    return {"ok": True, "pedido": pedido, "aviso": aviso, "stock": movidos}
+    return {"ok": True, "pedido": pedido, "aviso": aviso, "stock": movidos, "bot_reanudado": bot_reanudado}
 
 
 async def contexto_estado_pedidos(user_id: str) -> str:

@@ -451,6 +451,8 @@ async function cargarConfiguracionTab() {
     document.getElementById('cfg-sucursales').value = d.SUCURSALES || '';
     document.getElementById('cfg-color').value = d.DASHBOARD_COLOR || '#4f46e5';
     document.getElementById('cfg-auto-respuesta').checked = !!d.AUTO_RESPUESTA;
+    document.getElementById('cfg-derivar').checked = !!d.DERIVAR_AL_CONFIRMAR;
+    document.getElementById('cfg-msg-derivacion').value = d.MSG_DERIVACION_PEDIDO || '';
   } catch (e) {
     estadoVars.textContent = 'Error cargando: ' + e.message;
   }
@@ -485,6 +487,8 @@ async function guardarConfiguracion() {
       SUCURSALES: document.getElementById('cfg-sucursales').value.trim(),
       DASHBOARD_COLOR: document.getElementById('cfg-color').value,
       AUTO_RESPUESTA: document.getElementById('cfg-auto-respuesta').checked,
+      DERIVAR_AL_CONFIRMAR: document.getElementById('cfg-derivar').checked,
+      MSG_DERIVACION_PEDIDO: document.getElementById('cfg-msg-derivacion').value.trim(),
     });
     estado.textContent = 'Guardado ✓';
     cargarBranding();
@@ -803,7 +807,7 @@ function renderPedido(p) {
       <div class="pedido-head">
         <div><strong>#${p.id}</strong> · ${escHtml(p.nombre || 'Sin nombre')} ${canalBadge(p.canal)}
           <span class="text-muted small ml-1">${escHtml(p.telefono || '')}</span></div>
-        <div><span class="badge ${est.cls}">${escHtml(etiquetaEstadoPedido(p))}</span>
+        <div>${_badgeChat(p)}<span class="badge ${est.cls}">${escHtml(etiquetaEstadoPedido(p))}</span>
           <span class="text-muted small ml-2">${escHtml(fecha)}</span></div>
       </div>
       <ul class="pedido-items">${items}</ul>
@@ -815,11 +819,35 @@ function renderPedido(p) {
       <div class="pedido-foot">
         <span class="pedido-total">${formatoPesos(p.total)}</span>
         <span class="pedido-acciones">
-          <button class="btn btn-sm btn-link" onclick="verChatPedido('${uid}')">Ver chat</button>
+          <button class="btn btn-sm btn-link" onclick="verChatPedido('${uid}')">${p.chat_derivado ? 'Responder' : 'Ver chat'}</button>
+          ${['nuevo', 'confirmado', 'listo'].includes(p.estado) ? (p.chat_derivado
+            ? `<button class="btn btn-sm btn-outline-secondary" title="El bot vuelve a responder en este chat" onclick="cambiarBotPedido('${uid}', 'reanudar')">Devolver al bot</button>`
+            : `<button class="btn btn-sm btn-outline-secondary" title="Pausar el bot y atender vos este chat" onclick="cambiarBotPedido('${uid}', 'pausar')">Derivar chat</button>`) : ''}
           ${_botonesPedido(p)}
         </span>
       </div>
     </div>`;
+}
+
+function _badgeChat(p) {
+  if (!p.chat_derivado) return '';
+  return p.cliente_espera
+    ? '<span class="badge badge-danger mr-1" title="El cliente escribió y nadie le respondió todavía"><i class="fas fa-comment-dots"></i> Te escribió</span>'
+    : '<span class="badge badge-info mr-1" title="El bot está pausado: este chat lo atiende la sucursal"><i class="fas fa-user"></i> Chat derivado</span>';
+}
+
+async function cambiarBotPedido(uid, accion) {
+  const estadoEl = document.getElementById('estado-pedidos');
+  try {
+    const res = await fetch(`/usuario/${uid}/${accion}`, { method: 'POST' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    estadoEl.textContent = accion === 'pausar'
+      ? 'Chat derivado: el bot no responde más en ese chat hasta que se reanude.'
+      : 'Listo: el bot volvió a atender ese chat.';
+    await cargarPedidos();
+  } catch (e) {
+    estadoEl.textContent = 'No se pudo cambiar el bot: ' + e.message;
+  }
 }
 
 function verChatPedido(uid) {
@@ -834,6 +862,7 @@ async function cambiarEstadoPedido(id, estado) {
     if (r.aviso === 'enviado') estadoEl.textContent = `Pedido #${id} actualizado — se le avisó al cliente.`;
     else if (r.aviso === 'fallido') estadoEl.textContent = `Pedido #${id} actualizado, pero NO se pudo avisar al cliente (puede estar fuera de la ventana de 24 hs de WhatsApp). Avisale manualmente.`;
     else estadoEl.textContent = `Pedido #${id} actualizado.`;
+    if (r.bot_reanudado) estadoEl.textContent += ' El bot volvió a atender ese chat.';
     if (r.stock && r.stock.length) {
       const verbo = estado === 'cancelado' ? 'Stock repuesto' : 'Stock descontado';
       estadoEl.textContent += ` ${verbo}: ` + r.stock.map(m => `${m.nombre} (quedan ${_cant(m.stock_final)})`).join(', ') + '.';

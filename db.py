@@ -451,7 +451,13 @@ async def conversacion_cerrada(user_id: str) -> bool:
 async def pausar_usuario(user_id: str):
     """Pausa el bot para este usuario (atención manual) hasta que se reanude."""
     canonical = await obtener_canonical_id(user_id)
-    await _run("UPDATE usuarios SET pausado = 1 WHERE ig_user_id = ?", (canonical,))
+    # Upsert: si el usuario todavía no tiene fila, igual tiene que quedar pausado
+    # (si no, la derivación fallaría en silencio).
+    await _run(
+        """INSERT INTO usuarios (ig_user_id, pausado) VALUES (?, 1)
+           ON CONFLICT (ig_user_id) DO UPDATE SET pausado = 1""",
+        (canonical,),
+    )
 
 
 async def reanudar_usuario(user_id: str):
@@ -826,13 +832,32 @@ async def pedido_reciente(user_id: str, minutos: int = 10) -> bool:
 
 
 async def listar_pedidos(estado: str = "", limite: int = 100) -> list[dict]:
-    if estado:
-        rows = await _query(
-            "SELECT * FROM pedidos WHERE estado = ? ORDER BY id DESC LIMIT ?", (estado, limite),
-        )
-    else:
-        rows = await _query("SELECT * FROM pedidos ORDER BY id DESC LIMIT ?", (limite,))
+    """Pedidos con el estado del chat del cliente: chat_derivado (bot pausado,
+    lo atiende la sucursal) y cliente_espera (el último mensaje es del cliente)."""
+    filtro, args = ("WHERE p.estado = ?", (estado, limite)) if estado else ("", (limite,))
+    rows = await _query(
+        f"""SELECT p.*,
+                   COALESCE(u.pausado, 0) AS chat_derivado,
+                   (SELECT h.rol FROM historial h WHERE h.ig_user_id = p.ig_user_id
+                    ORDER BY h.id DESC LIMIT 1) AS ultimo_rol
+            FROM pedidos p LEFT JOIN usuarios u ON u.ig_user_id = p.ig_user_id
+            {filtro} ORDER BY p.id DESC LIMIT ?""",
+        args,
+    )
+    for r in rows:
+        r["chat_derivado"] = bool(r["chat_derivado"])
+        ultimo_rol = r.pop("ultimo_rol", None)
+        r["cliente_espera"] = r["chat_derivado"] and ultimo_rol == "user"
     return [_pedido_a_dict(r) for r in rows]
+
+
+async def tiene_otro_pedido_sin_preparar(user_id: str, excluir_id: int) -> bool:
+    rows = await _query(
+        """SELECT id FROM pedidos WHERE ig_user_id = ? AND id <> ?
+           AND estado IN ('nuevo', 'confirmado') LIMIT 1""",
+        (user_id, excluir_id),
+    )
+    return bool(rows)
 
 
 async def obtener_pedido(pedido_id: int) -> dict | None:

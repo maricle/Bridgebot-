@@ -402,6 +402,15 @@
                     <input type="checkbox" class="form-check-input" id="cfg-auto-respuesta">
                     <label class="form-check-label" for="cfg-auto-respuesta">Modo AUTO_RESPUESTA (solo saluda, no llama a Claude ni da precios)</label>
                   </div>
+                  <div class="form-group form-check mb-1">
+                    <input type="checkbox" class="form-check-input" id="cfg-derivar">
+                    <label class="form-check-label" for="cfg-derivar">Derivar el chat a la sucursal cuando el cliente confirma el pedido
+                      <span class="d-block text-muted small">El bot se pausa en ese chat mientras el operador prepara el pedido, y vuelve solo al marcarlo listo / en camino (o con "Devolver al bot").</span></label>
+                  </div>
+                  <div class="form-group">
+                    <label for="cfg-msg-derivacion" class="small mb-0">Mensaje al derivar (vacío = no avisa)</label>
+                    <input type="text" id="cfg-msg-derivacion" class="form-control form-control-sm">
+                  </div>
                   <button class="btn btn-primary" onclick="guardarConfiguracion()">Guardar variables</button>
                   <p class="text-muted small mt-2 mb-0" id="estado-config-vars"></p>
                 </div>

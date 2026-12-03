@@ -261,7 +261,7 @@ async def eliminar_sabor_endpoint(sabor_id: int, request: Request):
 _CONFIG_CLAVES = {
     "SALUDO_BIENVENIDA", "AUTO_RESPUESTA", "ALIAS_TRANSFERENCIA",
     "NOMBRE_NEGOCIO", "DASHBOARD_COLOR", "BOT_NOMBRE", "DIRECCION_NEGOCIO",
-    "SUCURSALES",
+    "SUCURSALES", "DERIVAR_AL_CONFIRMAR", "MSG_DERIVACION_PEDIDO",
 }
 
 
@@ -279,6 +279,8 @@ async def obtener_configuracion():
         "BOT_NOMBRE": cfg.BOT_NOMBRE,
         "DIRECCION_NEGOCIO": cfg.DIRECCION_NEGOCIO,
         "SUCURSALES": json.dumps(cfg.SUCURSALES, ensure_ascii=False, indent=2) if cfg.SUCURSALES else "",
+        "DERIVAR_AL_CONFIRMAR": cfg.DERIVAR_AL_CONFIRMAR,
+        "MSG_DERIVACION_PEDIDO": cfg.MSG_DERIVACION_PEDIDO,
     }
 
 

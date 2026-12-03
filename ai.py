@@ -10,8 +10,8 @@ from config import (ANTHROPIC_API_KEY, PALABRAS_PRECIO, PEDIDOS_LOCALES, area_bl
 from db import (buscar_cliente_odoo_por_telefono, buscar_usuario_por_telefono,
                 cerrar_conversacion, guardar_datos_cliente, guardar_lead,
                 guardar_mensaje, obtener_archivos, obtener_canonical_id,
-                obtener_datos_cliente, obtener_historial, tiene_lead_activo,
-                vincular_usuario)
+                obtener_datos_cliente, obtener_historial, pausar_usuario,
+                tiene_lead_activo, vincular_usuario)
 
 log = logging.getLogger(__name__)
 
@@ -355,11 +355,21 @@ async def generar_respuesta(user_id: str, mensaje: str, canal: str = "instagram"
         log.info("Sin respuesta automática (saludo/emoji/agradecimiento sin pedido) — canonical=%s", canonical_id)
         return None
 
-    await guardar_mensaje(canonical_id, "user", mensaje)
-    await guardar_mensaje(canonical_id, "assistant", respuesta)
-
     _FRASE_CIERRE = "ya registré tu consulta"
     cierra = _FRASE_CIERRE in respuesta.lower()
+
+    # Pedido confirmado por el cliente → el chat pasa a una persona de la
+    # sucursal: el bot se pausa acá mismo (antes de que el cliente pueda volver
+    # a escribir) y se reanuda cuando el pedido se entrega o se cancela.
+    import config as cfg
+    if PEDIDOS_LOCALES and cierra and cfg.DERIVAR_AL_CONFIRMAR:
+        await pausar_usuario(canonical_id)
+        if cfg.MSG_DERIVACION_PEDIDO:
+            respuesta = f"{respuesta}\n\n{cfg.MSG_DERIVACION_PEDIDO}"
+        log.info("Chat derivado a la sucursal por pedido confirmado — canonical=%s", canonical_id)
+
+    await guardar_mensaje(canonical_id, "user", mensaje)
+    await guardar_mensaje(canonical_id, "assistant", respuesta)
 
     if PEDIDOS_LOCALES:
         # Sin Odoo: el pedido se registra una sola vez, cuando el bot cierra la venta.

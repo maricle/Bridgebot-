@@ -148,5 +148,5 @@ async def test_modo_pedidos_crea_pedido_solo_al_cerrar_la_venta():
 
     assert mock_pedido.call_count == 1
     conversacion = mock_pedido.call_args.args[2]
-    assert conversacion[-1]["content"].endswith("Ya registré tu consulta.")
+    assert "Ya registré tu consulta." in conversacion[-1]["content"]
     assert mock_lead.called is False
