@@ -390,6 +390,14 @@ ODOO_NOTIFICAR_USUARIOS = [
 _vendedor = os.environ.get("ODOO_VENDEDOR_ID", "").strip()
 ODOO_VENDEDOR_ID = int(_vendedor) if _vendedor.isdigit() else None
 
+# Usuarios de Odoo que reciben una tarea (actividad To-Do) y una notificación en
+# la bandeja de entrada cada vez que el bot deriva una conversación (IDs de
+# res.users separados por coma, ej. "10"). Vacío = no se avisa a nadie extra.
+ODOO_DERIVACION_USUARIOS = [
+    int(u.strip()) for u in os.environ.get("ODOO_DERIVACION_USUARIOS", "").split(",")
+    if u.strip().isdigit()
+]
+
 # ─── BASE DE DATOS ────────────────────────────────────────────────────────────
 # Local: docker-compose.yml. Producción (Railway): la inyecta el plugin de Postgres.
 DATABASE_URL = os.environ.get("DATABASE_URL", "")

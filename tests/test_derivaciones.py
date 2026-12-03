@@ -178,3 +178,79 @@ async def test_tomar_derivacion_resuelta_da_404():
     with pytest.raises(HTTPException) as exc:
         await dashboard_api.tomar_derivacion_endpoint(deriv_id, FakeRequest({"operador": "Adrian"}))
     assert exc.value.status_code == 404
+
+
+# ─── aviso en Odoo (tarea + bandeja de entrada) ───────────────────────────────
+
+class _SesionFalsa:
+    async def __aenter__(self):
+        return (None, 1)
+
+    async def __aexit__(self, *a):
+        return False
+
+
+def _odoo_falso(llamadas):
+    async def rpc(client, uid, model, method, args, kwargs=None):
+        llamadas.append((model, method, args, kwargs or {}))
+        if model == "ir.model":
+            return [77]
+        if model == "res.users":
+            return [{"id": 10, "partner_id": [38911, "Juanjo"]}]
+        return 1
+    return rpc
+
+
+async def test_avisar_derivacion_crea_tarea_y_notifica_al_usuario():
+    import odoo_crm
+    llamadas = []
+    with patch.object(config, "ODOO_DERIVACION_USUARIOS", [10]), \
+         patch("odoo_crm.MODO_DEV", False), \
+         patch("odoo_crm._execute_kw", new=_odoo_falso(llamadas)), \
+         patch("odoo_crm._sesion", new=lambda: _SesionFalsa()):
+        ok = await odoo_crm.avisar_derivacion(321, "Derivado por el bot: X — Ana",
+                                              "Quiere un cartel <grande>.\nTeléfono: 549379")
+    assert ok is True
+    actividad = next(a[0] for m, met, a, k in llamadas if m == "mail.activity" and met == "create")
+    assert actividad["res_model_id"] == 77 and actividad["res_id"] == 321
+    assert actividad["user_id"] == 10
+    assert actividad["summary"] == "Derivado por el bot: X — Ana"
+    assert "&lt;grande&gt;" in actividad["note"] and "<br/>" in actividad["note"]
+    assert len(actividad["date_deadline"]) == 10
+    post = next(k for m, met, a, k in llamadas if m == "crm.lead" and met == "message_post")
+    assert post["partner_ids"] == [38911]
+    assert post["message_type"] == "comment" and post["subtype_xmlid"] == "mail.mt_comment"
+
+
+async def test_avisar_derivacion_sin_usuarios_configurados_no_llama_a_odoo():
+    import odoo_crm
+    with patch.object(config, "ODOO_DERIVACION_USUARIOS", []), \
+         patch("odoo_crm._execute_kw", new=AsyncMock()) as rpc:
+        assert await odoo_crm.avisar_derivacion(321, "t", "d") is False
+    rpc.assert_not_called()
+
+
+async def test_derivacion_avisa_en_el_lead_creado():
+    tel = _tel()
+    previas = set(asyncio.all_tasks())
+    with patch("ai._llamar_claude", new=AsyncMock(side_effect=["Te paso con el equipo. [DERIVAR: a_medida]",
+                                                                "Quiere un cartel."])), \
+         patch("odoo_crm.crear_lead", new=AsyncMock(return_value=555)), \
+         patch("odoo_crm.avisar_derivacion", new=AsyncMock(return_value=True)) as aviso:
+        await ai.generar_respuesta(tel, "necesito un cartel", canal="whatsapp")
+        await _esperar_tareas(previas)
+    lead_id, titulo, detalle = aviso.call_args.args
+    assert lead_id == 555
+    assert titulo.startswith("Derivado por el bot:")
+    assert "Quiere un cartel." in detalle and tel in detalle
+
+
+async def test_derivacion_sin_lead_no_avisa():
+    tel = _tel()
+    previas = set(asyncio.all_tasks())
+    with patch("ai._llamar_claude", new=AsyncMock(side_effect=["[DERIVAR: otro]", "Algo."])), \
+         patch("odoo_crm.crear_lead", new=AsyncMock(return_value=0)), \
+         patch("odoo_crm.avisar_derivacion", new=AsyncMock()) as aviso:
+        await ai.generar_respuesta(tel, "hola necesito algo raro", canal="whatsapp")
+        await _esperar_tareas(previas)
+    aviso.assert_not_called()
