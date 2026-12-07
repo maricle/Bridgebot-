@@ -206,14 +206,13 @@ async function buscarHistorial() {
       estado.textContent = `No hay conversaciones con un número que contenga "${tel}".`;
       return;
     }
-    if (data.length === 1) {
-      estado.textContent = '';
-      cargarConversacionDirecta(data[0].ig_user_id);
-      return;
-    }
-    estado.textContent = `${data.length} conversación(es) con "${tel}" en el número. Hacé clic para ver.`;
     lista.style.display = 'block';
     lista.innerHTML = '<div class="resultados-lista">' + data.map(renderResultadoCard).join('') + '</div>';
+    // Abre la primera coincidencia (la más reciente) y deja la lista para elegir otra.
+    await cargarConversacionDirecta(data[0].ig_user_id);
+    estado.textContent = data.length === 1
+      ? `1 conversación con "${tel}" en el número.`
+      : `${data.length} conversaciones con "${tel}" en el número. Mostrando la más reciente; hacé clic en otra para verla.`;
   } catch (e) {
     estado.textContent = 'Error: ' + e.message;
   }

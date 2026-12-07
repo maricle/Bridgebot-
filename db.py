@@ -478,7 +478,7 @@ async def buscar_en_historial(texto: str, limite: int = 50) -> list[dict]:
     )
 
 
-async def buscar_conversaciones_por_telefono(texto: str, limite: int = 50) -> list[dict]:
+async def buscar_conversaciones_por_telefono(texto: str, limite: int = 200) -> list[dict]:
     """Conversaciones cuyo teléfono contiene los dígitos buscados en cualquier
     posición (%numero%). Ignora espacios, guiones, '+' y paréntesis tanto en lo
     buscado como en lo guardado. Busca en el id de WhatsApp (que es el número;
