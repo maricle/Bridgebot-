@@ -194,3 +194,42 @@ async def test_actualizar_ultima_orden_no_pisa_canal_existente():
 
     datos = await db.obtener_datos_cliente(user_id)
     assert datos["canal"] == "instagram"
+
+
+# ─── Búsqueda parcial de conversaciones por teléfono (%numero%) ───────────────
+
+async def test_buscar_conversaciones_por_telefono_parte_del_medio():
+    """Buscar un pedazo del número (no el número entero) encuentra la conversación."""
+    telefono = f"549379{uuid.uuid4().int % 10**7:07d}"
+    await db.marcar_saludado(telefono, canal="whatsapp")
+    await db.guardar_mensaje(telefono, "user", "hola", notificar_odoo=False)
+
+    resultados = await db.buscar_conversaciones_por_telefono(telefono[5:10])
+    assert telefono in [r["ig_user_id"] for r in resultados]
+
+
+async def test_buscar_conversaciones_por_telefono_ignora_formato():
+    """Lo buscado con espacios/guiones/+ y el teléfono guardado con formato igual matchean."""
+    user_id = uid()  # Instagram: el id no es un teléfono
+    sufijo = f"{uuid.uuid4().int % 10**6:06d}"
+    await db.marcar_saludado(user_id, canal="instagram")
+    await db.guardar_datos_cliente(user_id, telefono=f"+54 9 3794 {sufijo[:3]}-{sufijo[3:]}")
+    await db.guardar_mensaje(user_id, "user", "hola", notificar_odoo=False)
+
+    resultados = await db.buscar_conversaciones_por_telefono(f"3794 {sufijo[:3]}-{sufijo[3:]}")
+    assert user_id in [r["ig_user_id"] for r in resultados]
+
+
+async def test_buscar_conversaciones_por_telefono_no_matchea_id_de_instagram():
+    """El id de Instagram es numérico pero no es un teléfono: no debe aparecer."""
+    ig_id = f"17{uuid.uuid4().int % 10**14:014d}"
+    await db.marcar_saludado(ig_id, canal="instagram")
+    await db.guardar_mensaje(ig_id, "user", "hola", notificar_odoo=False)
+
+    resultados = await db.buscar_conversaciones_por_telefono(ig_id[4:12])
+    assert ig_id not in [r["ig_user_id"] for r in resultados]
+
+
+async def test_buscar_conversaciones_por_telefono_menos_de_3_digitos():
+    assert await db.buscar_conversaciones_por_telefono("12") == []
+    assert await db.buscar_conversaciones_por_telefono("ab") == []

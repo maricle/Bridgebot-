@@ -1,6 +1,7 @@
 import asyncio
 import datetime
 import logging
+import re
 
 import asyncpg
 
@@ -474,6 +475,33 @@ async def buscar_en_historial(texto: str, limite: int = 50) -> list[dict]:
            ORDER BY ultimo_mensaje DESC
            LIMIT ?""",
         (f"%{texto}%", limite),
+    )
+
+
+async def buscar_conversaciones_por_telefono(texto: str, limite: int = 50) -> list[dict]:
+    """Conversaciones cuyo teléfono contiene los dígitos buscados en cualquier
+    posición (%numero%). Ignora espacios, guiones, '+' y paréntesis tanto en lo
+    buscado como en lo guardado. Busca en el id de WhatsApp (que es el número;
+    el de Instagram no, porque es un id numérico que no es un teléfono) y en el
+    teléfono que dejó el cliente (sirve también para Instagram).
+    Una fila por cliente con su último mensaje, igual que las recientes."""
+    digitos = re.sub(r"\D", "", texto or "")
+    if len(digitos) < 3:
+        return []
+    patron = f"%{digitos}%"
+    return await _query(
+        """SELECT h.ig_user_id, u.nombre, u.telefono, u.canal,
+                  h.creado_en as ultimo_mensaje, h.contenido as ultimo_texto, h.rol as ultimo_rol
+           FROM historial h
+           JOIN (SELECT ig_user_id, MAX(id) as max_id FROM historial GROUP BY ig_user_id) ult
+                ON ult.max_id = h.id
+           LEFT JOIN usuarios u ON u.ig_user_id = h.ig_user_id
+           WHERE (COALESCE(u.canal, 'whatsapp') = 'whatsapp'
+                  AND regexp_replace(h.ig_user_id, '\\D', '', 'g') LIKE ?)
+              OR regexp_replace(COALESCE(u.telefono, ''), '\\D', '', 'g') LIKE ?
+           ORDER BY h.creado_en DESC
+           LIMIT ?""",
+        (patron, patron, limite),
     )
 
 

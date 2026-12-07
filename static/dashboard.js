@@ -186,19 +186,34 @@ async function buscarHistorial() {
   const tel = document.getElementById('input-telefono').value.trim();
   if (!tel) return;
   const estado = document.getElementById('estado-historial');
+  const lista  = document.getElementById('lista-resultados');
+  if (tel.replace(/\D/g, '').length < 3) {
+    estado.textContent = 'Ingresá al menos 3 dígitos del número.';
+    return;
+  }
   estado.textContent = 'Buscando...';
+  lista.style.display = 'none';
+  lista.innerHTML = '';
   document.getElementById('resultado-historial').innerHTML = '';
+  document.getElementById('reply-box').style.display = 'none';
   document.getElementById('lista-recientes').innerHTML = '';
   document.getElementById('btn-cargar-mas').style.display = 'none';
   try {
-    const res = await fetch(`/buscar?telefono=${encodeURIComponent(tel)}`);
-    const d = await res.json();
-    if (!d.encontrado) {
-      estado.textContent = `No se encontró ningún usuario con el teléfono "${tel}".`;
+    const res = await fetch(`/buscar-telefono?q=${encodeURIComponent(tel)}`);
+    if (!res.ok) throw new Error((await res.json()).detail || res.status);
+    const data = await res.json();
+    if (!data.length) {
+      estado.textContent = `No hay conversaciones con un número que contenga "${tel}".`;
       return;
     }
-    estado.textContent = '';
-    mostrarConversacion(d);
+    if (data.length === 1) {
+      estado.textContent = '';
+      cargarConversacionDirecta(data[0].ig_user_id);
+      return;
+    }
+    estado.textContent = `${data.length} conversación(es) con "${tel}" en el número. Hacé clic para ver.`;
+    lista.style.display = 'block';
+    lista.innerHTML = '<div class="resultados-lista">' + data.map(renderResultadoCard).join('') + '</div>';
   } catch (e) {
     estado.textContent = 'Error: ' + e.message;
   }
