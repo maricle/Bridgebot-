@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from routers import dashboard_api
 from routers import debug as debug_router
 from routers import webhooks_cdr
+from routers import subida_grande
 from routers import webhooks_meta
 from routers import webhooks_odoo
 from routers import webhooks_telegram
@@ -46,6 +47,7 @@ async def lifespan(app: FastAPI):
     t2 = asyncio.create_task(_sync_clientes_loop())
     t3 = asyncio.create_task(_sync_tareas_loop())
     t4 = asyncio.create_task(_sync_catalogo_loop())
+    t5 = asyncio.create_task(_limpiar_archivos_grandes_loop())
     modo = "AUTO_RESPUESTA" if _config.AUTO_RESPUESTA else "CLAUDE"
     log.info("BridgeBot v5 iniciado — modo: %s", modo)
     log.info("Claude configurado: %s", "SI" if ANTHROPIC_API_KEY else "NO")
@@ -54,6 +56,7 @@ async def lifespan(app: FastAPI):
     t2.cancel()
     t3.cancel()
     t4.cancel()
+    t5.cancel()
     await cerrar_pool()
 
 
@@ -103,11 +106,24 @@ async def _sync_catalogo_loop():
         await asyncio.sleep(1800)  # repetir cada 30 min
 
 
+
+async def _limpiar_archivos_grandes_loop():
+    """Una vez por día borra de Google Drive los archivos grandes vencidos."""
+    await asyncio.sleep(300)
+    while True:
+        try:
+            await subida_grande.limpiar_vencidos()
+        except Exception as e:
+            log.exception("Error limpiando archivos grandes vencidos: %s", e)
+        await asyncio.sleep(86400)
+
+
 app = FastAPI(title="BridgeBot", version="5.0.0", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory="static"), name="static")
 app.include_router(debug_router.router)
 app.include_router(webhooks_odoo.router)
 app.include_router(webhooks_cdr.router)
+app.include_router(subida_grande.router)
 app.include_router(webhooks_meta.router)
 app.include_router(webhooks_telegram.router)
 app.include_router(dashboard_api.router)

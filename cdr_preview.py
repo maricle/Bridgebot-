@@ -212,6 +212,56 @@ def a_png(imagen, max_lado: int = MAX_LADO_PREVIEW) -> bytes:
         return salida.getvalue()
 
 
+MAX_BYTES_RIFF_STREAM = 16 * 1024 * 1024  # en CDR viejos (RIFF) el DISP está al principio
+
+
+def generar_preview_archivo(archivo, tamanio: int, filename: str = "") -> ResultadoPreview:
+    """Como generar_preview, pero sobre un objeto de archivo con seek (ej.
+    gdrive.ArchivoRemoto): lee solo las partes necesarias, sin límite de tamaño
+    total. Nunca lanza."""
+    formato = None
+    try:
+        archivo.seek(0)
+        formato = detectar_formato(archivo.read(1024), filename)
+        if not formato:
+            return ResultadoPreview(NO_CDR)
+        if formato == "zip":
+            archivo.seek(0)
+            with zipfile.ZipFile(archivo) as zf:
+                nombre = _elegir_entrada_zip(zf.namelist())
+                info = zf.getinfo(nombre) if nombre else None
+                if info and info.file_size > MAX_BYTES_MINIATURA:
+                    info = None
+                miniatura = zf.read(info) if info else None
+        elif formato == "riff":
+            archivo.seek(0)
+            miniatura = miniatura_desde_riff(archivo.read(min(tamanio, MAX_BYTES_RIFF_STREAM)))
+        else:
+            import pypdfium2 as pdfium
+            archivo.seek(0)
+            with _PDFIUM_LOCK:
+                pdf = pdfium.PdfDocument(archivo)
+                try:
+                    if len(pdf) == 0:
+                        miniatura = None
+                    else:
+                        pagina = pdf[0]
+                        try:
+                            ancho, alto = pagina.get_size()
+                            miniatura = pagina.render(scale=MAX_LADO_PREVIEW / max(ancho, alto, 1),
+                                                      fill_color=(255, 255, 255, 255)).to_pil()
+                        finally:
+                            pagina.close()
+                finally:
+                    pdf.close()
+        if miniatura is None:
+            return ResultadoPreview(SIN_MINIATURA, formato=formato)
+        return ResultadoPreview(OK, png=a_png(miniatura), formato=formato)
+    except Exception as e:
+        log.warning("Error generando preview por partes (%s, %s): %s", formato, filename, e)
+        return ResultadoPreview(ERROR, detalle=str(e), formato=formato or "")
+
+
 def generar_preview(data: bytes, filename: str = "") -> ResultadoPreview:
     """Punto de entrada: bytes del archivo → ResultadoPreview. Nunca lanza."""
     if len(data) > MAX_BYTES_ARCHIVO:

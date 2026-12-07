@@ -530,6 +530,58 @@ async def guardar_preview_tarea(task_id: int, png_b64: str) -> bool:
         return False
 
 
+# ─── Archivos grandes en Google Drive (Grupo Ideas) ───────────────────────────
+
+CAMPO_ARCHIVO_GRANDE_TAREA = "x_studio_archivo_grande"
+
+
+async def nombre_tarea(task_id: int) -> str | None:
+    """display_name de la tarea, o None si no existe. Lanza si falla el RPC."""
+    async with _sesion() as (client, uid):
+        tareas = await _execute_kw(client, uid, "project.task", "read",
+                                   [[task_id]], {"fields": ["display_name"]})
+    return tareas[0]["display_name"] if tareas else None
+
+
+async def guardar_archivo_grande_tarea(task_id: int, url: str, nombre: str, tamanio_mb: float,
+                                       dias_retencion: int) -> bool:
+    """Deja el link de Drive en la tarea y una nota en el chatter."""
+    nota = (f"Archivo grande subido a Google Drive: {nombre} ({tamanio_mb:.0f} MB).\n{url}\n"
+            f"Se borra automáticamente de Drive a los {dias_retencion} días.")
+    if MODO_DEV:
+        log.info("MODO_DEV activo — link de archivo grande NO guardado en project.task#%s: %s", task_id, url)
+        return True
+    try:
+        async with _sesion() as (client, uid):
+            await _execute_kw(client, uid, "project.task", "write",
+                              [[task_id], {CAMPO_ARCHIVO_GRANDE_TAREA: url}])
+    except Exception as e:
+        log.error("Error guardando el link de archivo grande en project.task#%s: %s", task_id, e)
+        return False
+    await registrar_nota_interna("project.task", task_id, nota)
+    return True
+
+
+async def quitar_archivo_grande_tarea(task_id: int, url: str, nombre: str) -> bool:
+    """Al borrar el archivo de Drive por vencido: saca el link de la tarea (solo
+    si sigue siendo ese mismo archivo) y deja constancia en el chatter."""
+    if MODO_DEV:
+        return True
+    try:
+        async with _sesion() as (client, uid):
+            tareas = await _execute_kw(client, uid, "project.task", "read",
+                                       [[task_id]], {"fields": [CAMPO_ARCHIVO_GRANDE_TAREA]})
+            if tareas and (tareas[0].get(CAMPO_ARCHIVO_GRANDE_TAREA) or "") == url:
+                await _execute_kw(client, uid, "project.task", "write",
+                                  [[task_id], {CAMPO_ARCHIVO_GRANDE_TAREA: False}])
+    except Exception as e:
+        log.error("Error quitando el link de archivo grande de project.task#%s: %s", task_id, e)
+        return False
+    await registrar_nota_interna("project.task", task_id,
+                                 f"El archivo grande {nombre} se borró de Google Drive por antigüedad.")
+    return True
+
+
 async def buscar_tareas_sin_preview(limit: int = 50) -> list[int]:
     """Ids de tareas con archivo cargado y sin preview. Solo ids: el binario
     se lee después de a una tarea."""
