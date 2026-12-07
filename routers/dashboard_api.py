@@ -13,7 +13,8 @@ import odoo_crm
 import whatsapp
 from auth import verificar_api_key
 import config
-from db import (ESTADOS_DERIVACION, buscar_en_historial, buscar_usuario_por_telefono,
+from db import (ESTADOS_DERIVACION, buscar_conversaciones_por_telefono,
+                buscar_en_historial, buscar_usuario_por_telefono,
                 contar_clientes_odoo, contar_derivaciones_pendientes,
                 detectar_duplicados_telefono, listar_derivaciones,
                 resolver_derivacion, resolver_derivaciones_abiertas, tomar_derivacion,
@@ -333,6 +334,14 @@ async def buscar_por_contenido(q: str):
         raise HTTPException(status_code=400, detail="Texto de búsqueda muy corto")
     resultados = await buscar_en_historial(q.strip())
     return resultados
+
+
+@router.get("/buscar-telefono")
+async def buscar_por_telefono_parcial(q: str):
+    """Conversaciones cuyo número contiene los dígitos buscados (%numero%)."""
+    if sum(c.isdigit() for c in q or "") < 3:
+        raise HTTPException(status_code=400, detail="Ingresá al menos 3 dígitos")
+    return await buscar_conversaciones_por_telefono(q)
 
 
 @router.get("/historial-reciente")
