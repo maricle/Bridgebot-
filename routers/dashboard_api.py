@@ -12,7 +12,7 @@ import instagram
 import odoo_crm
 import whatsapp
 from auth import verificar_api_key
-from config import WA_ACCESS_TOKEN
+import config
 from db import (ESTADOS_DERIVACION, buscar_en_historial, buscar_usuario_por_telefono,
                 contar_clientes_odoo, contar_derivaciones_pendientes,
                 detectar_duplicados_telefono, listar_derivaciones,
@@ -168,6 +168,113 @@ async def guardar_knowledge(archivo: str, request: Request):
     return {"ok": True}
 
 
+# ─── CANALES (WhatsApp / Instagram / Webhooks de Meta) ────────────────────────
+
+def _enmascarar(valor: str) -> str:
+    if not valor:
+        return ""
+    return "••••••" + valor[-4:] if len(valor) > 8 else "••••"
+
+
+@router.get("/config/canales")
+async def obtener_canales(request: Request):
+    """Credenciales de Meta en uso. Las secretas nunca salen completas."""
+    await verificar_api_key(request)
+    resultado = {}
+    for clave, (variable, secreta) in config.CANALES_CLAVES.items():
+        valor = getattr(config, variable) or ""
+        resultado[clave] = {
+            "valor": _enmascarar(valor) if secreta else valor,
+            "configurado": bool(valor),
+            "origen": config.CANALES_ORIGEN.get(clave, "env"),
+            "secreta": secreta,
+        }
+    return resultado
+
+
+@router.post("/config/canales")
+async def guardar_canales(request: Request):
+    """{"valores": {CLAVE: "nuevo"}, "restaurar": [CLAVE, ...]}. Un valor vacío no
+    cambia nada; "restaurar" borra lo cargado en el panel y vuelve a la variable
+    de entorno de Railway. Aplica al instante, sin reiniciar."""
+    await verificar_api_key(request)
+    body = await request.json()
+    valores = body.get("valores") or {}
+    restaurar = body.get("restaurar") or []
+    desconocidas = (set(valores) | set(restaurar)) - set(config.CANALES_CLAVES)
+    if desconocidas:
+        raise HTTPException(status_code=400, detail=f"Claves no permitidas: {', '.join(sorted(desconocidas))}")
+    from db import borrar_config
+    for clave in restaurar:
+        await borrar_config(f"canal:{clave}")
+    for clave, valor in valores.items():
+        valor = str(valor).strip()
+        if valor:
+            await guardar_config(f"canal:{clave}", valor)
+    await config.recargar_configuracion()
+    return {"ok": True}
+
+
+def _sin_secretos(texto: str) -> str:
+    """Meta a veces repite el token en el mensaje de error ("Malformed access token EAA...")."""
+    for clave, (variable, secreta) in config.CANALES_CLAVES.items():
+        valor = getattr(config, variable) or ""
+        if secreta and valor:
+            texto = texto.replace(valor, _enmascarar(valor))
+    return texto
+
+
+async def _probar_whatsapp(client: httpx.AsyncClient) -> dict:
+    if not config.WA_ACCESS_TOKEN or not config.WA_PHONE_ID:
+        return {"ok": False, "detalle": "Falta el token o el ID del número"}
+    resp = await client.get(
+        f"https://graph.facebook.com/v21.0/{config.WA_PHONE_ID}",
+        params={"fields": "display_phone_number,verified_name,status,quality_rating,webhook_configuration",
+                "access_token": config.WA_ACCESS_TOKEN},
+        timeout=10,
+    )
+    d = resp.json()
+    if resp.status_code != 200:
+        return {"ok": False, "detalle": d.get("error", {}).get("message", f"HTTP {resp.status_code}")}
+    return {
+        "ok": True,
+        "detalle": f"{d.get('display_phone_number', '')} · {d.get('verified_name', '')} · {d.get('status', '')}",
+        "calidad": d.get("quality_rating", ""),
+        "webhook": (d.get("webhook_configuration") or {}).get("application", ""),
+    }
+
+
+async def _probar_instagram(client: httpx.AsyncClient) -> dict:
+    if not config.IG_ACCESS_TOKEN or not config.IG_ACCOUNT_ID:
+        return {"ok": False, "detalle": "Falta el token o el ID de la cuenta"}
+    # Tokens de "Instagram Login" van por graph.instagram.com; los de página, por graph.facebook.com.
+    ultimo_error = ""
+    for base in ("https://graph.instagram.com/v21.0", "https://graph.facebook.com/v21.0"):
+        resp = await client.get(f"{base}/{config.IG_ACCOUNT_ID}",
+                                params={"fields": "username,name", "access_token": config.IG_ACCESS_TOKEN},
+                                timeout=10)
+        d = resp.json()
+        if resp.status_code == 200:
+            return {"ok": True, "detalle": f"@{d.get('username', '')} · {d.get('name', '')}".strip(" ·")}
+        ultimo_error = d.get("error", {}).get("message", f"HTTP {resp.status_code}")
+    return {"ok": False, "detalle": ultimo_error}
+
+
+@router.post("/config/canales/probar")
+async def probar_canales(request: Request):
+    """Consulta a Meta con las credenciales en uso."""
+    await verificar_api_key(request)
+    resultado = {}
+    async with httpx.AsyncClient() as client:
+        for nombre, prueba in (("whatsapp", _probar_whatsapp), ("instagram", _probar_instagram)):
+            try:
+                resultado[nombre] = await prueba(client)
+            except Exception as e:
+                resultado[nombre] = {"ok": False, "detalle": f"No se pudo conectar con Meta: {e.__class__.__name__}"}
+            resultado[nombre]["detalle"] = _sin_secretos(resultado[nombre]["detalle"])
+    return resultado
+
+
 # ─── CATÁLOGO DE ODOO ─────────────────────────────────────────────────────────
 
 @router.get("/catalogo")
@@ -283,7 +390,7 @@ async def descargar_archivo(archivo_id: int):
     media_id = archivo.get("media_id", "")
     url_directa = archivo.get("url", "")
 
-    headers_meta = {"Authorization": f"Bearer {WA_ACCESS_TOKEN}"}
+    headers_meta = {"Authorization": f"Bearer {config.WA_ACCESS_TOKEN}"}
 
     async with httpx.AsyncClient() as client:
         # WA: refrescar URL via media_id

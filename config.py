@@ -51,6 +51,20 @@ DASHBOARD_COLOR  = os.environ.get("DASHBOARD_COLOR", "#4f46e5")
 # (env var) es el default; si hay un override guardado desde el panel, gana ese.
 KNOWLEDGE_ARCHIVOS = ["agente.md", "conocimiento.md", "01_reglas_comerciales.md", "areas.json", "precios.md"]
 
+# Credenciales de Meta editables desde Configuración → WhatsApp / Instagram / Webhooks.
+# Se guardan en `configuracion` como `canal:<CLAVE>`; si no hay nada guardado se usa
+# la variable de entorno. clave del panel → (variable de este módulo, es secreta)
+CANALES_CLAVES = {
+    "WA_ACCESS_TOKEN":   ("WA_ACCESS_TOKEN", True),
+    "WA_PHONE_ID":       ("WA_PHONE_ID", False),
+    "IG_ACCESS_TOKEN":   ("IG_ACCESS_TOKEN", True),
+    "IG_ACCOUNT_ID":     ("IG_ACCOUNT_ID", False),
+    "META_APP_SECRET":   ("APP_SECRET", True),
+    "META_VERIFY_TOKEN": ("VERIFY_TOKEN", False),
+}
+_CANALES_ENV = {clave: globals()[var] for clave, (var, _) in CANALES_CLAVES.items()}
+CANALES_ORIGEN = {clave: "env" for clave in CANALES_CLAVES}  # "panel" | "env"
+
 
 async def recargar_configuracion():
     """Vuelve a leer los overrides de configuracion (tabla `configuracion`, claves
@@ -70,6 +84,15 @@ async def recargar_configuracion():
         NOMBRE_NEGOCIO = overrides["config:NOMBRE_NEGOCIO"]
     if "config:DASHBOARD_COLOR" in overrides:
         DASHBOARD_COLOR = overrides["config:DASHBOARD_COLOR"]
+
+    for clave, (variable, _) in CANALES_CLAVES.items():
+        valor = overrides.get(f"canal:{clave}")
+        if valor:
+            globals()[variable] = valor
+            CANALES_ORIGEN[clave] = "panel"
+        else:
+            globals()[variable] = _CANALES_ENV[clave]
+            CANALES_ORIGEN[clave] = "env"
 
 
 async def recargar_conocimiento():

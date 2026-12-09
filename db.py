@@ -747,6 +747,10 @@ async def guardar_config(clave: str, valor: str):
     )
 
 
+async def borrar_config(clave: str):
+    await _run("DELETE FROM configuracion WHERE clave = ?", (clave,))
+
+
 # ─── DERIVACIONES A OPERADOR ───────────────────────────────────────────────────
 # Chats que el bot pasó a una persona. Mientras la derivación está abierta
 # (pendiente / en_atencion) el bot queda pausado para ese chat.
