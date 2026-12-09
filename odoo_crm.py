@@ -814,20 +814,42 @@ async def crear_orden_venta(nombre_cliente: str, telefono: str, items: list[dict
 _CODIGO_EN_NOMBRE = re.compile(r"^\s*\[[^\]]*\]\s*")
 
 
-async def _ids_categorias_web(client, uid, nombres: list[str]) -> list[int]:
+async def _ids_categorias(client, uid, modelo: str, nombres: list[str]) -> list[int]:
+    """Ids de las categorías (web: product.public.category, internas: product.category)
+    cuyo nombre o ruta completa ("Padre / Hija") coincide, sin distinguir mayúsculas."""
     if not nombres:
         return []
-    cats = await _execute_kw(client, uid, "product.public.category", "search_read",
+    cats = await _execute_kw(client, uid, modelo, "search_read",
                              [[]], {"fields": ["id", "name", "display_name"]})
     buscados = {n.strip().lower() for n in nombres}
     return [c["id"] for c in cats
             if (c.get("name") or "").lower() in buscados or (c.get("display_name") or "").lower() in buscados]
 
 
+def _iva_de_impuestos(taxes: list[dict], iva_defecto: float) -> float:
+    """% de IVA a sumar al precio de lista. Un producto compartido entre empresas
+    trae el IVA de cada una (ej. Taller e Oficina): se toma el de una sola empresa,
+    no la suma de todas."""
+    if not taxes:
+        return iva_defecto
+    if any(t.get("price_include") for t in taxes):
+        return 0.0  # el precio de lista ya incluye el impuesto
+    por_empresa: dict = {}
+    for t in taxes:
+        if t.get("amount_type") == "percent":
+            empresa = (t.get("company_id") or [0])[0] if isinstance(t.get("company_id"), list) else t.get("company_id")
+            por_empresa[empresa] = por_empresa.get(empresa, 0.0) + float(t["amount"])
+    return max(por_empresa.values()) if por_empresa else iva_defecto
+
+
 async def leer_catalogo(cfg: dict) -> list[dict] | None:
     """Productos vendibles con precio según la configuración "catalogo_odoo" del
     knowledge. Devuelve [{id, nombre, codigo, precio (sin IVA), iva (%), categoria}]
-    o None si Odoo no responde."""
+    o None si Odoo no responde.
+
+    Filtros: "categorias_web"/"excluir_categorias_web" (categorías de la tienda web)
+    y "categorias"/"excluir_categorias" (categorías internas de producto de Odoo,
+    incluyen sus subcategorías)."""
     iva_defecto = float(cfg.get("iva_por_defecto", 21) or 0)
     precio_minimo = float(cfg.get("precio_minimo", 100) or 0)
     try:
@@ -835,23 +857,27 @@ async def leer_catalogo(cfg: dict) -> list[dict] | None:
             dominio: list = [["sale_ok", "=", True]]
             if cfg.get("solo_publicados", True):
                 dominio.append(["is_published", "=", True])
-            incluir = await _ids_categorias_web(client, uid, cfg.get("categorias_web") or [])
-            if cfg.get("categorias_web") and not incluir:
-                log.warning("Catálogo: ninguna categoría web coincide con %s", cfg.get("categorias_web"))
-                return []
-            if incluir:
-                dominio.append(["public_categ_ids", "child_of", incluir])
-            excluir = await _ids_categorias_web(client, uid, cfg.get("excluir_categorias_web") or [])
-            if excluir:
-                dominio.append(["public_categ_ids", "not in", excluir])
+            for clave, modelo, campo in (("categorias_web", "product.public.category", "public_categ_ids"),
+                                         ("categorias", "product.category", "categ_id")):
+                if cfg.get(clave):
+                    incluir = await _ids_categorias(client, uid, modelo, cfg[clave])
+                    if not incluir:
+                        log.warning("Catálogo: ninguna categoría coincide con %s=%s", clave, cfg[clave])
+                        return []
+                    dominio.append([campo, "child_of", incluir])
+                excluir = await _ids_categorias(client, uid, modelo, cfg.get(f"excluir_{clave}") or [])
+                if excluir:
+                    dominio.append("!")
+                    dominio.append([campo, "child_of", excluir])
 
             filas = await _execute_kw(client, uid, "product.product", "search_read", [dominio], {
-                "fields": ["id", "display_name", "default_code", "lst_price", "taxes_id", "public_categ_ids"],
+                "fields": ["id", "display_name", "default_code", "lst_price", "taxes_id",
+                           "public_categ_ids", "categ_id"],
                 "limit": 2000,
             })
             impuestos = {t["id"]: t for t in await _execute_kw(
                 client, uid, "account.tax", "search_read", [[["type_tax_use", "=", "sale"]]],
-                {"fields": ["id", "amount", "amount_type", "price_include"]},
+                {"fields": ["id", "amount", "amount_type", "price_include", "company_id"]},
             )}
             cats = {c["id"]: c["name"] for c in await _execute_kw(
                 client, uid, "product.public.category", "search_read", [[]], {"fields": ["id", "name"]},
@@ -869,19 +895,14 @@ async def leer_catalogo(cfg: dict) -> list[dict] | None:
         if precio < precio_minimo:
             continue
         taxes = [impuestos[t] for t in f.get("taxes_id") or [] if t in impuestos]
-        if any(t.get("price_include") for t in taxes):
-            iva = 0.0  # el precio de lista ya incluye el impuesto
-        elif taxes:
-            iva = sum(float(t["amount"]) for t in taxes if t.get("amount_type") == "percent")
-        else:
-            iva = iva_defecto
         categorias = [cats[c] for c in f.get("public_categ_ids") or [] if c in cats]
+        categ_interna = f.get("categ_id")[1] if isinstance(f.get("categ_id"), list) else ""
         productos.append({
             "id": f["id"],
             "nombre": _CODIGO_EN_NOMBRE.sub("", f.get("display_name") or "").strip(),
             "codigo": f.get("default_code") or "",
             "precio": precio,
-            "iva": iva,
-            "categoria": categorias[0] if categorias else "Otros",
+            "iva": _iva_de_impuestos(taxes, iva_defecto),
+            "categoria": categorias[0] if categorias else (categ_interna or "Otros"),
         })
     return productos

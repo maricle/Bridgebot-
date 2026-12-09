@@ -47,7 +47,7 @@ async def test_leer_catalogo_filtra_y_calcula_iva():
 
     dominio = next(a[0] for m, met, a in llamadas if m == "product.product")
     assert ["is_published", "=", True] in dominio
-    assert ["public_categ_ids", "not in", [5]] in dominio
+    assert dominio[-2:] == ["!", ["public_categ_ids", "child_of", [5]]]
     # El botiquín a $1 queda afuera por precio mínimo.
     assert [p["id"] for p in productos] == [4639, 4596]
     mdf = productos[0]
@@ -83,3 +83,43 @@ async def test_sin_configuracion_no_hay_catalogo():
     with patch.dict(config._AREAS_CONFIG, {}, clear=True):
         assert await catalogo.sincronizar() == 0
         assert catalogo.texto_lista() == ""
+
+
+def _odoo_dos_empresas(llamadas):
+    """Producto compartido por dos empresas: trae el IVA 21% de cada una."""
+    async def rpc(client, uid, model, method, args, kwargs=None):
+        llamadas.append((model, method, args))
+        if model == "product.category":
+            return [{"id": 9, "name": "00_Hojas Sueltas", "display_name": "00_Hojas Sueltas"},
+                    {"id": 10, "name": "Libreria", "display_name": "Libreria"},
+                    {"id": 11, "name": "ILUSTRACION", "display_name": "00_Hojas Sueltas / ILUSTRACION"}]
+        if model == "account.tax":
+            return [{"id": 27, "amount": 21.0, "amount_type": "percent", "price_include": False,
+                     "company_id": [1, "Taller"]},
+                    {"id": 147, "amount": 21.0, "amount_type": "percent", "price_include": False,
+                     "company_id": [2, "Oficina"]}]
+        if model == "product.product":
+            return [{"id": 7, "display_name": "IMP ILU A3 115g 4/0", "default_code": False,
+                     "lst_price": 1000.0, "taxes_id": [27, 147], "public_categ_ids": [],
+                     "categ_id": [11, "00_Hojas Sueltas / ILUSTRACION"]}]
+        return []
+    return rpc
+
+
+async def test_iva_de_producto_compartido_entre_empresas_no_se_suma():
+    llamadas = []
+    cfg = {"solo_publicados": False, "categorias": ["00_Hojas Sueltas"], "excluir_categorias": ["Libreria"]}
+    with patch("odoo_crm._execute_kw", new=_odoo_dos_empresas(llamadas)),          patch("odoo_crm._sesion", new=lambda: _SesionFalsa()):
+        productos = await odoo_crm.leer_catalogo(cfg)
+    assert productos[0]["iva"] == 21
+    assert catalogo.precio_final(productos[0]) == 1210
+    # sin categoría web, se agrupa por la categoría interna de Odoo
+    assert productos[0]["categoria"] == "00_Hojas Sueltas / ILUSTRACION"
+    dominio = next(a[0] for m, met, a in llamadas if m == "product.product")
+    assert ["is_published", "=", True] not in dominio
+    assert ["!", ["categ_id", "child_of", [10]]] == dominio[-2:]
+
+
+async def test_categoria_interna_inexistente_no_trae_nada():
+    with patch("odoo_crm._execute_kw", new=_odoo_dos_empresas([])),          patch("odoo_crm._sesion", new=lambda: _SesionFalsa()):
+        assert await odoo_crm.leer_catalogo({"categorias": ["No existe"]}) == []

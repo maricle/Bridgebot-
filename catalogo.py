@@ -6,6 +6,9 @@ Qué productos ve el bot se configura en knowledge/areas.json, clave "catalogo_o
       "solo_publicados": true,              # solo productos publicados en la web
       "categorias_web": [],                 # categorías de la web a incluir (vacío = todas)
       "excluir_categorias_web": [],         # categorías de la web a dejar afuera
+      "categorias": [],                     # categorías internas de Odoo a incluir (vacío = todas)
+      "excluir_categorias": [],             # categorías internas a dejar afuera
+                                            # (por nombre o ruta "Padre / Hija"; incluyen subcategorías)
       "iva_por_defecto": 21,                # % si el producto no tiene impuesto cargado
       "precio_minimo": 100                  # precios menores (0, 1...) se consideran sin precio
     }
