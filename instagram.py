@@ -4,7 +4,7 @@ import logging
 
 import httpx
 
-from config import APP_SECRET, IG_ACCESS_TOKEN, IG_ACCOUNT_ID
+import config
 
 log = logging.getLogger(__name__)
 
@@ -15,7 +15,7 @@ def verificar_firma(payload: bytes, firma_header: str) -> bool:
         return True
     if not firma_header or not firma_header.startswith("sha256="):
         return False
-    firma_esperada = hmac.new(APP_SECRET.encode(), payload, hashlib.sha256).hexdigest()
+    firma_esperada = hmac.new(config.APP_SECRET.encode(), payload, hashlib.sha256).hexdigest()
     return hmac.compare_digest(firma_header[7:], firma_esperada)
 
 def extraer_message_id(data: dict) -> str:
@@ -59,12 +59,12 @@ async def enviar_mensaje(client: httpx.AsyncClient, recipient_id: str, texto: st
         "messaging_type": "RESPONSE",
     }
     headers = {
-        "Authorization": f"Bearer {IG_ACCESS_TOKEN}",
+        "Authorization": f"Bearer {config.IG_ACCESS_TOKEN}",
         "Content-Type": "application/json",
     }
     endpoints = [
-        f"https://graph.instagram.com/v19.0/{IG_ACCOUNT_ID}/messages",
-        f"https://graph.facebook.com/v19.0/{IG_ACCOUNT_ID}/messages",
+        f"https://graph.instagram.com/v19.0/{config.IG_ACCOUNT_ID}/messages",
+        f"https://graph.facebook.com/v19.0/{config.IG_ACCOUNT_ID}/messages",
     ]
     for url in endpoints:
         try:

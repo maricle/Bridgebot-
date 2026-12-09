@@ -45,11 +45,14 @@
       <a class="nav-link" href="#" onclick="switchTab('config'); return false;">
         <i class="fas fa-fw fa-cog"></i><span>Configuración</span>
       </a>
-    </li>
-    <li class="nav-item" id="navitem-webhooks">
-      <a class="nav-link" href="#" onclick="switchTab('webhooks'); return false;">
-        <i class="fas fa-fw fa-link"></i><span>Webhooks</span>
-      </a>
+      <div class="collapse" id="submenu-config">
+        <div class="bg-white py-2 collapse-inner rounded">
+          <a class="collapse-item" href="#" id="subitem-config" onclick="switchTab('config'); return false;">General</a>
+          <a class="collapse-item" href="#" id="subitem-whatsapp" onclick="switchTab('whatsapp'); return false;"><i class="fab fa-fw fa-whatsapp"></i> WhatsApp</a>
+          <a class="collapse-item" href="#" id="subitem-instagram" onclick="switchTab('instagram'); return false;"><i class="fab fa-fw fa-instagram"></i> Instagram</a>
+          <a class="collapse-item" href="#" id="subitem-webhooks" onclick="switchTab('webhooks'); return false;"><i class="fas fa-fw fa-link"></i> Webhooks</a>
+        </div>
+      </div>
     </li>
     <li class="nav-item" id="navitem-clientes">
       <a class="nav-link" href="#" onclick="switchTab('clientes'); return false;">
@@ -289,8 +292,92 @@
           </div>
         </div>
 
+        <!-- ── WHATSAPP ── -->
+        <div class="tab-panel" id="panel-whatsapp">
+          <div class="row">
+            <div class="col-lg-7 mb-4">
+              <div class="card shadow">
+                <div class="card-header py-3"><h6 class="m-0 font-weight-bold text-primary">Conexión de WhatsApp</h6></div>
+                <div class="card-body">
+                  <div class="canal-campos" data-claves="WA_ACCESS_TOKEN,WA_PHONE_ID"></div>
+                  <button class="btn btn-primary" onclick="guardarCanal('panel-whatsapp')">Guardar</button>
+                  <button class="btn btn-outline-primary ml-2" onclick="probarCanal('whatsapp')">Probar conexión</button>
+                  <p class="small mt-3 mb-0 canal-estado"></p>
+                </div>
+              </div>
+            </div>
+            <div class="col-lg-5 mb-4">
+              <div class="card shadow">
+                <div class="card-header py-3"><h6 class="m-0 font-weight-bold text-primary">Dónde encuentro estos datos</h6></div>
+                <div class="card-body small">
+                  <ol class="pl-3 mb-2">
+                    <li>Entrá a <b>developers.facebook.com</b> → tu app → <b>WhatsApp → Configuración de la API</b>.</li>
+                    <li><b>ID del número</b>: "Identificador de número de teléfono" (no es el número en sí).</li>
+                    <li><b>Token</b>: usá un token permanente de un usuario del sistema
+                      (business.facebook.com → Configuración → Usuarios del sistema) con permisos
+                      <code>whatsapp_business_messaging</code> y <code>whatsapp_business_management</code>.
+                      El token temporal de la página de la API vence a las 24 hs.</li>
+                    <li>En <b>Configuración → Webhooks</b> de este panel están la URL y el Verify token para cargar en Meta.</li>
+                  </ol>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ── INSTAGRAM ── -->
+        <div class="tab-panel" id="panel-instagram">
+          <div class="row">
+            <div class="col-lg-7 mb-4">
+              <div class="card shadow">
+                <div class="card-header py-3"><h6 class="m-0 font-weight-bold text-primary">Conexión de Instagram</h6></div>
+                <div class="card-body">
+                  <div class="canal-campos" data-claves="IG_ACCESS_TOKEN,IG_ACCOUNT_ID"></div>
+                  <button class="btn btn-primary" onclick="guardarCanal('panel-instagram')">Guardar</button>
+                  <button class="btn btn-outline-primary ml-2" onclick="probarCanal('instagram')">Probar conexión</button>
+                  <p class="small mt-3 mb-0 canal-estado"></p>
+                </div>
+              </div>
+            </div>
+            <div class="col-lg-5 mb-4">
+              <div class="card shadow">
+                <div class="card-header py-3"><h6 class="m-0 font-weight-bold text-primary">Dónde encuentro estos datos</h6></div>
+                <div class="card-body small">
+                  <ol class="pl-3 mb-2">
+                    <li>Entrá a <b>developers.facebook.com</b> → tu app → <b>Instagram → Configuración de la API con inicio de sesión con Instagram</b>.</li>
+                    <li>En "Generar tokens de acceso", agregá la cuenta y tocá <b>Generar token</b>.</li>
+                    <li><b>ID de la cuenta</b>: el número que aparece junto a la cuenta (empieza con 1784...).</li>
+                    <li>Este token dura 60 días: cuando vence, el bot deja de contestar por Instagram. Generá uno nuevo y pegalo acá.</li>
+                  </ol>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <!-- ── WEBHOOKS ── -->
         <div class="tab-panel" id="panel-webhooks">
+          <div class="card shadow mb-4">
+            <div class="card-header py-3"><h6 class="m-0 font-weight-bold text-primary">Conexión con Meta</h6></div>
+            <div class="card-body">
+              <p class="small text-muted mb-2">Cargá estas URLs en tu app de Meta (WhatsApp → Configuración y Instagram → Webhooks), con el mismo Verify token.</p>
+              <table class="table table-bordered table-sm mb-3">
+                <tbody>
+                  <tr><td style="width:120px">WhatsApp</td><td class="wh-url" data-path="/webhook/whatsapp">/webhook/whatsapp</td></tr>
+                  <tr><td>Instagram</td><td class="wh-url" data-path="/webhook">/webhook</td></tr>
+                </tbody>
+              </table>
+              <div class="canal-campos" data-claves="META_VERIFY_TOKEN,META_APP_SECRET"></div>
+              <div class="alert alert-warning small py-2">
+                <b>Ojo con el App Secret:</b> tiene que ser el de la app de Meta que manda los mensajes
+                (Configuración de la app → Básica). Si no coincide, el bot deja de recibir mensajes.
+                Si pasa, tocá "Volver a Railway".
+              </div>
+              <button class="btn btn-primary" onclick="guardarCanal('panel-webhooks')">Guardar</button>
+              <p class="small mt-3 mb-0 canal-estado"></p>
+            </div>
+          </div>
+
           <div class="card shadow mb-4">
             <div class="card-header py-3"><h6 class="m-0 font-weight-bold text-primary">Acciones rápidas</h6></div>
             <div class="card-body">

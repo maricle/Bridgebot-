@@ -16,7 +16,8 @@ import odoo_crm
 import whatsapp
 from ai import generar_respuesta
 from comprobantes import analizar_comprobante, extraer_texto_pdf
-from config import EXCLUIR_BOT, IG_ACCOUNT_ID, VERIFY_TOKEN
+import config
+from config import EXCLUIR_BOT
 from db import (buscar_cliente_odoo_por_telefono, conversacion_cerrada,
                 es_usuario_nuevo, guardar_archivo, guardar_datos_cliente,
                 guardar_mensaje, limpiar_historial, marcar_comprobante,
@@ -70,7 +71,7 @@ class _Canal:
         self.filtro_propio = filtro_propio or (lambda sender_id: False)
 
 
-_CANAL_INSTAGRAM = _Canal("instagram", instagram, filtro_propio=lambda sid: sid == IG_ACCOUNT_ID)
+_CANAL_INSTAGRAM = _Canal("instagram", instagram, filtro_propio=lambda sid: sid == config.IG_ACCOUNT_ID)
 _CANAL_WHATSAPP = _Canal("whatsapp", whatsapp, es_telefono=True)
 
 
@@ -204,7 +205,7 @@ async def verificar_webhook(request: Request):
     mode      = params.get("hub.mode")
     token     = params.get("hub.verify_token")
     challenge = params.get("hub.challenge")
-    if mode == "subscribe" and token == VERIFY_TOKEN:
+    if mode == "subscribe" and token == config.VERIFY_TOKEN:
         log.info("Webhook verificado por Meta")
         return PlainTextResponse(challenge)
     raise HTTPException(status_code=403, detail="Token incorrecto")
@@ -244,7 +245,7 @@ async def verificar_webhook_wa(request: Request):
     mode      = params.get("hub.mode")
     token     = params.get("hub.verify_token")
     challenge = params.get("hub.challenge")
-    if mode == "subscribe" and token == VERIFY_TOKEN:
+    if mode == "subscribe" and token == config.VERIFY_TOKEN:
         log.info("Webhook WA verificado por Meta")
         return PlainTextResponse(challenge)
     raise HTTPException(status_code=403, detail="Token incorrecto")

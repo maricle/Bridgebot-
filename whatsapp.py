@@ -2,7 +2,8 @@ import logging
 
 import httpx
 
-from config import MODO_DEV, WA_ACCESS_TOKEN, WA_PHONE_ID
+import config
+from config import MODO_DEV
 
 log = logging.getLogger(__name__)
 
@@ -53,12 +54,12 @@ def extraer_archivos(data: dict) -> tuple[str, list[dict]]:
 
 async def obtener_plantillas(client: httpx.AsyncClient) -> dict:
     """Consulta en Meta las plantillas de mensaje aprobadas para esta cuenta de WhatsApp Business."""
-    if not WA_ACCESS_TOKEN or not WA_PHONE_ID:
+    if not config.WA_ACCESS_TOKEN or not config.WA_PHONE_ID:
         return {"error": "WA_ACCESS_TOKEN o WA_PHONE_ID no configurados"}
-    headers = {"Authorization": f"Bearer {WA_ACCESS_TOKEN}"}
+    headers = {"Authorization": f"Bearer {config.WA_ACCESS_TOKEN}"}
     try:
         r = await client.get(
-            f"https://graph.facebook.com/v19.0/{WA_PHONE_ID}",
+            f"https://graph.facebook.com/v19.0/{config.WA_PHONE_ID}",
             params={"fields": "whatsapp_business_account"},
             headers=headers,
             timeout=15,
@@ -92,13 +93,13 @@ async def enviar_plantilla(
                   recipient_id, nombre_plantilla, parametros)
         return True
 
-    if not WA_ACCESS_TOKEN or not WA_PHONE_ID:
+    if not config.WA_ACCESS_TOKEN or not config.WA_PHONE_ID:
         log.error("WA_ACCESS_TOKEN o WA_PHONE_ID no configurados")
         return False
 
-    url = f"https://graph.facebook.com/v19.0/{WA_PHONE_ID}/messages"
+    url = f"https://graph.facebook.com/v19.0/{config.WA_PHONE_ID}/messages"
     headers = {
-        "Authorization": f"Bearer {WA_ACCESS_TOKEN}",
+        "Authorization": f"Bearer {config.WA_ACCESS_TOKEN}",
         "Content-Type": "application/json",
     }
     payload = {
@@ -127,9 +128,9 @@ async def enviar_plantilla(
 
 async def descargar_media(client: httpx.AsyncClient, media_id: str) -> bytes | None:
     """Descarga el contenido binario de un media de WhatsApp a partir de su media_id."""
-    if not media_id or not WA_ACCESS_TOKEN:
+    if not media_id or not config.WA_ACCESS_TOKEN:
         return None
-    headers = {"Authorization": f"Bearer {WA_ACCESS_TOKEN}"}
+    headers = {"Authorization": f"Bearer {config.WA_ACCESS_TOKEN}"}
     try:
         info = await client.get(f"https://graph.facebook.com/v19.0/{media_id}", headers=headers, timeout=10)
         if info.status_code != 200:
@@ -151,13 +152,13 @@ async def enviar_mensaje(client: httpx.AsyncClient, recipient_id: str, texto: st
         log.info("MODO_DEV activo — mensaje WA NO enviado (simulado) a %s: %s", recipient_id, texto[:80])
         return True
 
-    if not WA_ACCESS_TOKEN or not WA_PHONE_ID:
+    if not config.WA_ACCESS_TOKEN or not config.WA_PHONE_ID:
         log.error("WA_ACCESS_TOKEN o WA_PHONE_ID no configurados")
         return False
 
-    url = f"https://graph.facebook.com/v19.0/{WA_PHONE_ID}/messages"
+    url = f"https://graph.facebook.com/v19.0/{config.WA_PHONE_ID}/messages"
     headers = {
-        "Authorization": f"Bearer {WA_ACCESS_TOKEN}",
+        "Authorization": f"Bearer {config.WA_ACCESS_TOKEN}",
         "Content-Type": "application/json",
     }
     payload = {

@@ -95,18 +95,29 @@ async function togglePausa() {
 }
 
 // ── TABS ──────────────────────────────────────────────────────────────────────
-const _TAB_TITULOS = { analytics: 'Analytics', historial: 'Conversaciones', derivados: 'Derivados', archivos: 'Archivos', config: 'Configuración', webhooks: 'Webhooks', clientes: 'Clientes' };
+const _TAB_TITULOS = {
+  analytics: 'Analytics', historial: 'Conversaciones', derivados: 'Derivados', archivos: 'Archivos',
+  config: 'Configuración · General', whatsapp: 'Configuración · WhatsApp',
+  instagram: 'Configuración · Instagram', webhooks: 'Configuración · Webhooks', clientes: 'Clientes',
+};
+// Pestañas que viven dentro del submenú de Configuración.
+const _SUBTABS_CONFIG = ['config', 'whatsapp', 'instagram', 'webhooks'];
 
 function switchTab(tab) {
   document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
   document.querySelectorAll('#accordionSidebar .nav-item').forEach(li => li.classList.remove('active'));
+  document.querySelectorAll('#submenu-config .collapse-item').forEach(a => a.classList.remove('active'));
   document.getElementById('panel-' + tab).classList.add('active');
-  document.getElementById('navitem-' + tab).classList.add('active');
+  const enConfig = _SUBTABS_CONFIG.includes(tab);
+  document.getElementById('navitem-' + (enConfig ? 'config' : tab)).classList.add('active');
+  document.getElementById('submenu-config').classList.toggle('show', enConfig);
+  if (enConfig) document.getElementById('subitem-' + tab).classList.add('active');
   document.getElementById('page-heading').textContent = _TAB_TITULOS[tab] || '';
   document.getElementById('filtro-analytics').style.display = tab === 'analytics' ? 'flex' : 'none';
   if (tab === 'archivos') cargarArchivos();
   if (tab === 'historial') { cargarHistorialReciente(true); cargarDuplicados(); }
   if (tab === 'config') cargarConfiguracionTab();
+  if (tab === 'whatsapp' || tab === 'instagram' || tab === 'webhooks') cargarCanales('panel-' + tab);
   if (tab === 'webhooks') pintarUrlsWebhooks();
   if (tab === 'clientes') cargarClientesOdoo(true);
   if (tab === 'derivados') cargarDerivados();
@@ -512,9 +523,119 @@ async function guardarKnowledge() {
   }
 }
 
+// ── CANALES (WhatsApp / Instagram / conexión con Meta) ─────────────────────────
+const _CANAL_ETIQUETAS = {
+  WA_ACCESS_TOKEN: 'Token de acceso',
+  WA_PHONE_ID: 'ID del número (Phone number ID)',
+  IG_ACCESS_TOKEN: 'Token de acceso',
+  IG_ACCOUNT_ID: 'ID de la cuenta de Instagram',
+  META_VERIFY_TOKEN: 'Verify token',
+  META_APP_SECRET: 'App Secret',
+};
+
+function _escapar(texto) {
+  const div = document.createElement('div');
+  div.textContent = texto == null ? '' : String(texto);
+  return div.innerHTML;
+}
+
+function _estadoCanal(panel, texto, clase = 'text-muted') {
+  const p = document.querySelector(`#${panel} .canal-estado`);
+  p.className = `small mt-3 mb-0 canal-estado ${clase}`;
+  p.innerHTML = texto;
+}
+
+async function cargarCanales(panel) {
+  const contenedor = document.querySelector(`#${panel} .canal-campos`);
+  const claves = contenedor.dataset.claves.split(',');
+  contenedor.innerHTML = '<p class="text-muted small">Cargando...</p>';
+  _estadoCanal(panel, '');
+  let datos;
+  try {
+    datos = await _fetchConClave('/config/canales');
+  } catch (e) {
+    contenedor.innerHTML = '';
+    _estadoCanal(panel, 'Error cargando: ' + _escapar(e.message), 'text-danger');
+    return;
+  }
+  contenedor.innerHTML = claves.map(clave => {
+    const d = datos[clave] || {};
+    const origen = !d.configurado
+      ? '<span class="badge badge-danger">sin configurar</span>'
+      : d.origen === 'panel'
+        ? '<span class="badge badge-primary">cargado en el panel</span>'
+        : '<span class="badge badge-secondary">variable de Railway</span>';
+    const actual = d.configurado ? `<code>${_escapar(d.valor)}</code>` : '';
+    const restaurar = d.origen === 'panel'
+      ? `<a href="#" class="small ml-2" onclick="restaurarCanal('${panel}', '${clave}'); return false;">Volver a Railway</a>`
+      : '';
+    return `
+      <div class="form-group">
+        <label class="mb-1" for="canal-${clave}"><b>${_CANAL_ETIQUETAS[clave] || clave}</b></label>
+        <div class="small mb-1">${origen} ${actual} ${restaurar}</div>
+        <input type="${d.secreta ? 'password' : 'text'}" id="canal-${clave}" data-clave="${clave}"
+               class="form-control" autocomplete="off"
+               placeholder="${d.configurado ? 'Dejar vacío para no cambiarlo' : 'Pegá el valor acá'}">
+      </div>`;
+  }).join('');
+}
+
+async function guardarCanal(panel) {
+  const valores = {};
+  document.querySelectorAll(`#${panel} .canal-campos input`).forEach(input => {
+    if (input.value.trim()) valores[input.dataset.clave] = input.value.trim();
+  });
+  if (!Object.keys(valores).length) {
+    _estadoCanal(panel, 'No hay cambios para guardar.');
+    return;
+  }
+  _estadoCanal(panel, 'Guardando...');
+  try {
+    await _postConfig('/config/canales', { valores });
+    await cargarCanales(panel);
+    _estadoCanal(panel, 'Guardado ✓ — ya está en uso.', 'text-success');
+  } catch (e) {
+    _estadoCanal(panel, 'Error: ' + _escapar(e.message), 'text-danger');
+  }
+}
+
+async function restaurarCanal(panel, clave) {
+  if (!confirm(`¿Borrar el valor cargado en el panel para "${_CANAL_ETIQUETAS[clave]}" y volver a usar la variable de Railway?`)) return;
+  try {
+    await _postConfig('/config/canales', { restaurar: [clave] });
+    await cargarCanales(panel);
+    _estadoCanal(panel, 'Listo — se usa la variable de Railway.', 'text-success');
+  } catch (e) {
+    _estadoCanal(panel, 'Error: ' + _escapar(e.message), 'text-danger');
+  }
+}
+
+async function probarCanal(canal) {
+  const panel = 'panel-' + canal;
+  _estadoCanal(panel, 'Consultando a Meta...');
+  try {
+    const r = (await _postConfig('/config/canales/probar', {}))[canal];
+    if (!r.ok) {
+      _estadoCanal(panel, '✗ ' + _escapar(r.detalle), 'text-danger');
+      return;
+    }
+    let texto = '✓ Conectado: ' + _escapar(r.detalle);
+    if (r.calidad) texto += ` · calidad ${_escapar(r.calidad)}`;
+    if (r.webhook) {
+      const esperado = location.origin + '/webhook/whatsapp';
+      texto += r.webhook === esperado
+        ? '<br>✓ El webhook del número apunta a este bot.'
+        : `<br><span class="text-warning">⚠ El webhook del número apunta a otro lado: ${_escapar(r.webhook)}</span>`;
+    }
+    _estadoCanal(panel, texto, 'text-success');
+  } catch (e) {
+    _estadoCanal(panel, 'Error: ' + _escapar(e.message), 'text-danger');
+  }
+}
+
 // ── WEBHOOKS ───────────────────────────────────────────────────────────────────
 function pintarUrlsWebhooks() {
-  document.querySelectorAll('#tabla-webhooks .wh-url').forEach(td => {
+  document.querySelectorAll('#panel-webhooks .wh-url').forEach(td => {
     td.textContent = location.origin + td.dataset.path;
   });
 }
