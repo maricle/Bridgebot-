@@ -111,7 +111,9 @@
       config_id: CONFIG_ID,
       response_type: 'code',
       override_default_response_type: true,
-      extras: { version: 'v5' },
+      // featureType pide el flujo de coexistencia (número que ya está en la app
+      // WhatsApp Business); sin esto Meta ofrece dar de alta un número nuevo.
+      extras: { setup: {}, featureType: 'whatsapp_business_app_onboarding', sessionInfoVersion: '3', version: 'v5' },
     });
   });
 
