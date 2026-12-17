@@ -155,8 +155,24 @@ a { color: var(--accent); }
 .no-url { color: #858796; font-size: .8rem; }
 
 .sidebar { display: flex; flex-direction: column; }
+#accordionSidebar { position: sticky; top: 0; height: 100vh; height: 100dvh; overflow-y: auto; overflow-x: hidden; }
+#navitem-config { margin-top: auto; }
+#accordionSidebar #submenu-config { position: static; margin: 0; }
+#accordionSidebar #submenu-config .collapse-inner { min-width: 0; margin: 0 .4rem .4rem; }
+#accordionSidebar #submenu-config .collapse-item { white-space: normal; padding: .45rem; overflow-wrap: anywhere; }
+.abrir-ayuda {
+  margin-left: auto; flex: 0 0 32px; height: 32px; border-radius: 50%;
+  border: 1px solid rgba(255,255,255,.6); background: transparent; color: white; font-weight: 700;
+}
+.abrir-ayuda:hover, .abrir-ayuda:focus { background: white; color: #25467c; }
+#soporte { color: #344563; width: min(94vw, 510px); max-height: 90vh; border: 0; border-radius: 14px; padding: 1.5rem; overflow-wrap: anywhere; }
+#soporte::backdrop { background: #101c38a6; }
+.sidebar.toggled .sidebar-profile-info { display: none; }
+@media (max-width: 767px) {
+  .sidebar-profile-info { display: none; }
+  #accordionSidebar #submenu-config .collapse-item { font-size: .72rem; margin: 0; }
+}
 .sidebar-profile {
-  margin-top: auto;
   display: flex;
   align-items: center;
   gap: .6rem;

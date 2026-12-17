@@ -41,6 +41,18 @@
         <i class="fas fa-fw fa-folder-open"></i><span>Archivos</span>
       </a>
     </li>
+
+    <li class="nav-item" id="navitem-clientes">
+      <a class="nav-link" href="#" onclick="switchTab('clientes'); return false;">
+        <i class="fas fa-fw fa-address-book"></i><span>Clientes</span>
+      </a>
+    </li>
+
+    <hr class="sidebar-divider d-none d-md-block">
+    <div class="text-center d-none d-md-inline">
+      <button class="rounded-circle border-0" id="sidebarToggle"></button>
+    </div>
+
     <li class="nav-item" id="navitem-config">
       <a class="nav-link" href="#" onclick="switchTab('config'); return false;">
         <i class="fas fa-fw fa-cog"></i><span>Configuración</span>
@@ -54,23 +66,14 @@
         </div>
       </div>
     </li>
-    <li class="nav-item" id="navitem-clientes">
-      <a class="nav-link" href="#" onclick="switchTab('clientes'); return false;">
-        <i class="fas fa-fw fa-address-book"></i><span>Clientes</span>
-      </a>
-    </li>
-
-    <hr class="sidebar-divider d-none d-md-block">
-    <div class="text-center d-none d-md-inline">
-      <button class="rounded-circle border-0" id="sidebarToggle"></button>
-    </div>
-
     <div class="sidebar-profile">
       <div class="sidebar-profile-avatar">A</div>
       <div class="sidebar-profile-info">
         <div class="sidebar-profile-name">Admin</div>
         <div class="sidebar-profile-role">Panel de administración</div>
       </div>
+      <button type="button" class="abrir-ayuda" title="Ayuda y soporte de Kleba Dev"
+              aria-label="Ayuda y soporte de Kleba Dev" onclick="document.getElementById('soporte').showModal()">?</button>
     </div>
   </ul>
   <!-- ── /SIDEBAR ── -->
@@ -482,5 +485,16 @@
 <script src="https://cdn.jsdelivr.net/gh/StartBootstrap/startbootstrap-sb-admin-2@4.1.4/js/sb-admin-2.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 <script src="/static/dashboard.js"></script>
+<dialog id="soporte" aria-labelledby="titulo-soporte">
+  <button class="close" type="button" aria-label="Cerrar ayuda" onclick="this.closest('dialog').close()">×</button>
+  <h2 id="titulo-soporte" class="h4 font-weight-bold text-gray-900">Ayuda y soporte</h2>
+  <p class="small">Usá Configuración junto a tu perfil para revisar las variables y canales del bot.</p>
+  <hr>
+  <h3 class="h6 font-weight-bold">Soporte de Kleba Dev</h3>
+  <p>Se abrirá un borrador para <strong>customer-care@klebadev.odoo.com</strong>. Completá los datos y enviá el correo para solicitar un ticket.</p>
+  <a class="btn btn-primary" href="mailto:customer-care@klebadev.odoo.com?subject=BridgeBot%20%7C%20Solicitud%20de%20soporte&amp;body=Empresa%3A%20%0D%0ANombre%20y%20contacto%3A%20%0D%0ASecci%C3%B3n%20de%20BridgeBot%3A%20%0D%0A%C2%BFQu%C3%A9%20ocurri%C3%B3%3F%0D%0A%0D%0A%C2%BFQu%C3%A9%20esperabas%20que%20ocurriera%3F%0D%0A">Crear ticket por correo</a>
+  <p class="small mt-3 mb-1">¿No tenés correo configurado?</p>
+  <a href="https://www.klebadev.com/helpdesk/atencion-al-cliente-1" target="_blank" rel="noopener noreferrer">Abrir el formulario de Kleba Dev ↗</a>
+</dialog>
 </body>
 </html>
