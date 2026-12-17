@@ -137,6 +137,10 @@ a { color: var(--accent); }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .resultado-card .rc-preview .check-sent { margin-right: .15rem; }
+/* Conversación con mensajes sin leer, como en una bandeja de email */
+.resultado-card.no-leido { border-left: 4px solid var(--accent); background: #f4f8ff; }
+.resultado-card.no-leido .rc-preview { font-weight: 700; color: #3a3b45; }
+.resultado-card.no-leido .rc-fecha { color: var(--accent); font-weight: 700; }
 
 .reply-box { display: flex; gap: .75rem; margin-top: 1rem; align-items: flex-end; }
 .reply-box textarea { resize: none; min-height: 48px; max-height: 140px; }
