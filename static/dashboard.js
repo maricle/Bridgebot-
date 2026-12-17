@@ -233,7 +233,7 @@ function renderResultadoCard(r) {
   const preview = renderContenidoMensaje(r.ultimo_texto || '').replace(/<[^>]+>/g, '').trim();
   const check = r.ultimo_rol === 'assistant' ? '<span class="check-sent">✓</span> ' : '';
   return `
-    <div class="resultado-card" onclick='cargarConversacionDirecta(${JSON.stringify(r.ig_user_id)})'>
+    <div class="resultado-card${esNoLeido(r) ? ' no-leido' : ''}" data-user="${escHtml(r.ig_user_id)}" onclick='cargarConversacionDirecta(${JSON.stringify(r.ig_user_id)})'>
       <div class="rc-avatar"><i class="fas fa-user"></i></div>
       <div class="rc-body">
         <div class="rc-top">
@@ -298,6 +298,7 @@ async function cargarHistorialReciente(reset) {
       btnMas.style.display = 'none';
       return;
     }
+    data.forEach(r => { _ultimoPorUsuario[r.ig_user_id] = r.ultimo_mensaje || ''; });
     document.getElementById('recientes-grid').insertAdjacentHTML('beforeend', data.map(renderResultadoCard).join(''));
     _recientesOffset += data.length;
     btnMas.style.display = data.length === _RECIENTES_LIMITE ? 'block' : 'none';
@@ -314,6 +315,7 @@ async function cargarConversacionDirecta(userId) {
     const d = await res.json();
     estado.textContent = '';
     mostrarConversacion(d);
+    marcarLeido(userId, d.historial);
   } catch (e) {
     estado.textContent = 'Error: ' + e.message;
   }
@@ -924,6 +926,109 @@ function abrirChatDerivado(userId) {
   cargarConversacionDirecta(userId);
 }
 
+// ── MENSAJES EN VIVO (como una bandeja de email) ─────────────────────────────
+// Cada pocos segundos se consulta la lista de conversaciones: las que tienen
+// mensajes nuevos suben arriba y quedan en negrita hasta que se abren, el
+// título de la pestaña muestra cuántas hay sin leer, y si la conversación
+// abierta recibió algo se agregan los mensajes sin borrar lo que se está
+// escribiendo. Lo leído se guarda en este navegador (localStorage).
+const _LEIDOS_KEY = 'bridgebot_leidos';
+const _POLL_VISIBLE_MS = 5000;
+const _POLL_OCULTO_MS = 30000;
+let _leidos = null;            // user_id -> fecha del último mensaje visto
+let _ultimoPorUsuario = {};    // user_id -> fecha del último mensaje según la lista
+let _pollEnCurso = false;
+let _tituloBase = null;
+
+function _cargarLeidos() {
+  if (_leidos) return;
+  try { _leidos = JSON.parse(localStorage.getItem(_LEIDOS_KEY)); } catch (e) { _leidos = null; }
+}
+function _guardarLeidos() {
+  try { localStorage.setItem(_LEIDOS_KEY, JSON.stringify(_leidos)); } catch (e) { /* sin almacenamiento: solo dura la sesión */ }
+}
+function esNoLeido(r) {
+  _cargarLeidos();
+  if (!_leidos || r.ultimo_rol !== 'user') return false;
+  return (r.ultimo_mensaje || '') > (_leidos[r.ig_user_id] || '');
+}
+function marcarLeido(userId, historial) {
+  _cargarLeidos();
+  if (!_leidos) _leidos = {};
+  const ultimo = (historial && historial.length && historial[historial.length - 1].creado_en)
+    || _ultimoPorUsuario[userId] || '';
+  if (ultimo > (_leidos[userId] || '')) { _leidos[userId] = ultimo; _guardarLeidos(); }
+  const card = document.querySelector(`.resultado-card[data-user="${CSS.escape(userId)}"]`);
+  if (card) card.classList.remove('no-leido');
+  _actualizarContadorNoLeidos();
+}
+function _actualizarContadorNoLeidos(lista) {
+  const n = lista ? lista.filter(esNoLeido).length
+                  : document.querySelectorAll('#recientes-grid .resultado-card.no-leido').length;
+  if (_tituloBase === null || !document.title.startsWith('(')) _tituloBase = document.title.replace(/^\(\d+\) /, '');
+  document.title = n ? `(${n}) ${_tituloBase}` : _tituloBase;
+  const badge = document.getElementById('badge-conversaciones');
+  if (badge) { badge.textContent = n; badge.style.display = n ? 'inline-block' : 'none'; }
+}
+
+async function _refrescarConversacionAbierta() {
+  const box = document.getElementById('conv-box');
+  if (!_currentUserId || !box) return;
+  const userId = _currentUserId;
+  const res = await fetch(`/conversacion/${encodeURIComponent(userId)}`);
+  if (!res.ok || userId !== _currentUserId) return;
+  const d = await res.json();
+  const cerca = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+  box.innerHTML = renderConversacion(d.historial);
+  if (cerca) box.scrollTop = box.scrollHeight;
+  if (document.visibilityState === 'visible') marcarLeido(userId, d.historial);
+}
+
+async function revisarMensajesNuevos() {
+  if (_pollEnCurso) return;
+  _pollEnCurso = true;
+  try {
+    _cargarLeidos();
+    const limite = Math.max(_RECIENTES_LIMITE, _recientesOffset);
+    const res = await fetch(`/historial-reciente?limite=${limite}&offset=0&canal=${_canalFiltro}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    if (!_leidos) {
+      // Primera vez en este navegador: lo que ya existía cuenta como leído.
+      _leidos = {};
+      data.forEach(r => { _leidos[r.ig_user_id] = r.ultimo_mensaje || ''; });
+      _guardarLeidos();
+    }
+    const abiertaCambio = _currentUserId && _ultimoPorUsuario[_currentUserId] !== undefined
+      && data.some(r => r.ig_user_id === _currentUserId && (r.ultimo_mensaje || '') !== _ultimoPorUsuario[_currentUserId]);
+    const huboCambios = data.some(r => (r.ultimo_mensaje || '') !== (_ultimoPorUsuario[r.ig_user_id] || ''));
+    data.forEach(r => { _ultimoPorUsuario[r.ig_user_id] = r.ultimo_mensaje || ''; });
+
+    const grid = document.getElementById('recientes-grid');
+    if (grid && huboCambios) {
+      grid.innerHTML = data.map(renderResultadoCard).join('');
+      _recientesOffset = data.length;
+    }
+    if (abiertaCambio) await _refrescarConversacionAbierta();
+    _actualizarContadorNoLeidos(data);
+  } catch (e) {
+    /* sin conexión o servidor reiniciando: se reintenta en el próximo ciclo */
+  } finally {
+    _pollEnCurso = false;
+  }
+}
+
+function _programarRevision() {
+  const espera = document.visibilityState === 'visible' ? _POLL_VISIBLE_MS : _POLL_OCULTO_MS;
+  setTimeout(async () => { await revisarMensajesNuevos(); _programarRevision(); }, espera);
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    revisarMensajesNuevos();
+    if (_currentUserId && document.getElementById('conv-box')) marcarLeido(_currentUserId);
+  }
+});
+
 // ── INIT ──────────────────────────────────────────────────────────────────────
 cargarBranding();
 document.getElementById('desde').value = haceDias(30);
@@ -932,3 +1037,5 @@ cargarAnalytics();
 document.getElementById('operador-nombre').value = _leerOperador();
 actualizarBadgeDerivados();
 setInterval(actualizarBadgeDerivados, 60000);
+revisarMensajesNuevos();
+_programarRevision();
