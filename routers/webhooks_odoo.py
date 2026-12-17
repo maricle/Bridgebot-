@@ -195,7 +195,7 @@ async def webhook_odoo(request: Request):
     telefono, nombre = await _extraer_cliente(payload)
     if not telefono:
         return {"ok": False, "detalle": f"Sin teléfono para orden {nro_orden}"}
-    nombre_corto = nombre.split()[0] if nombre else "te"
+    nombre_corto = " ".join(nombre.split()) if nombre else "te"  # nombre completo, como está en Odoo
     mensaje = payload.get("mensaje") or WA_MSG_TRABAJO_LISTO.format(nombre=nombre_corto, nro_orden=nro_orden)
     await _enviar_notificacion_wa(
         telefono, mensaje, nro_orden,
@@ -268,7 +268,7 @@ async def webhook_trabajo_listo(request: Request):
     nro_orden, _, _, _ = await _completar_desde_odoo(payload, order_id, nro_orden or "—")
 
     telefono, nombre = await _extraer_cliente(payload)
-    nombre_corto = nombre.split()[0] if nombre else "te"
+    nombre_corto = " ".join(nombre.split()) if nombre else "te"  # nombre completo, como está en Odoo
     mensaje = WA_MSG_TRABAJO_LISTO.format(nombre=nombre_corto, nro_orden=nro_orden)
 
     enviado = await _notificar_orden(
@@ -306,7 +306,7 @@ async def _procesar_trabajo_listo_sucursal(
     moneda_simbolo, monto_numero = (monto_fmt[0], monto_fmt[1:]) if monto_fmt else ("$", "—")
 
     telefono, nombre = await _extraer_cliente(payload)
-    nombre_corto = nombre.split()[0] if nombre else "te"
+    nombre_corto = " ".join(nombre.split()) if nombre else "te"  # nombre completo, como está en Odoo
 
     mensaje = (
         f"Hola {nombre_corto},\n\n"

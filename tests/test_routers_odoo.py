@@ -147,7 +147,7 @@ async def test_trabajo_listo_taller_usa_su_propia_plantilla_y_direccion():
     args = mock_plantilla.call_args.args
     assert args[2] == "trabajo_listo_taller"
     nombre, nro_orden, saldo, moneda = args[4]
-    assert nombre == "Ana"
+    assert nombre == "Ana Gomez"  # trabajo listo va con el nombre completo
     assert saldo == "15.000"
     assert moneda == "$"
 
