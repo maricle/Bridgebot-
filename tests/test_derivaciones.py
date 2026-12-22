@@ -257,3 +257,82 @@ async def test_derivacion_sin_lead_no_avisa():
         await ai.generar_respuesta(tel, "hola necesito algo raro", canal="whatsapp")
         await _esperar_tareas(previas)
     aviso.assert_not_called()
+
+
+# ─── derivación manual desde el panel ─────────────────────────────────────────
+
+class FakeRequestConClave(FakeRequest):
+    def __init__(self, payload: dict, clave: str = "clave-secreta"):
+        super().__init__(payload)
+        self.headers = {"X-Api-Key": clave}
+        self.query_params = {}
+
+
+async def _chat_con_historial(tel: str):
+    await db.guardar_mensaje(tel, "user", "hola, quiero un cartel de 3 metros", notificar_odoo=False)
+    await db.guardar_mensaje(tel, "assistant", "¿De qué material lo querés?", notificar_odoo=False)
+
+
+async def test_derivar_manual_pausa_crea_lead_y_avisa_sin_escribirle_al_cliente():
+    tel = _tel()
+    await _chat_con_historial(tel)
+    previas = set(asyncio.all_tasks())
+    with patch("auth.BRIDGE_API_KEY", "clave-secreta"), \
+         patch("ai._llamar_claude", new=AsyncMock(return_value="Quiere un cartel grande.")), \
+         patch("odoo_crm.crear_lead", new=AsyncMock(return_value=777)) as lead, \
+         patch("odoo_crm.avisar_derivacion", new=AsyncMock(return_value=True)) as aviso, \
+         patch("whatsapp.enviar_mensaje", new=AsyncMock()) as wa, \
+         patch("whatsapp.enviar_plantilla", new=AsyncMock()) as wa_tpl:
+        r = await dashboard_api.derivar_usuario_endpoint(
+            tel, FakeRequestConClave({"motivo": "a_medida", "nota": "Lo atiende Juanjo"}))
+        await _esperar_tareas(previas)
+
+    assert r["ok"] and r["nueva"]
+    assert await db.usuario_pausado(tel)
+    abiertas = [d for d in await db.listar_derivaciones("") if d["ig_user_id"] == tel]
+    assert len(abiertas) == 1 and abiertas[0]["motivo"] == "a_medida"
+
+    descripcion = lead.call_args.args[2]
+    assert descripcion.startswith("Derivado manualmente desde el panel — Pedido a medida.")
+    assert "Nota del operador: Lo atiende Juanjo" in descripcion
+    assert any("cartel de 3 metros" in m["content"] for m in lead.call_args.kwargs["historial"])
+
+    lead_id, titulo, detalle = aviso.call_args.args
+    assert lead_id == 777 and titulo.startswith("Derivado manualmente: Pedido a medida")
+    assert "Lo atiende Juanjo" in detalle
+    wa.assert_not_called()
+    wa_tpl.assert_not_called()
+
+
+async def test_derivar_manual_dos_veces_no_duplica_ni_crea_otro_lead():
+    tel = _tel()
+    await _chat_con_historial(tel)
+    previas = set(asyncio.all_tasks())
+    with patch("auth.BRIDGE_API_KEY", "clave-secreta"), \
+         patch("ai._llamar_claude", new=AsyncMock(return_value="Resumen.")), \
+         patch("odoo_crm.crear_lead", new=AsyncMock(return_value=778)) as lead, \
+         patch("odoo_crm.avisar_derivacion", new=AsyncMock(return_value=True)):
+        await dashboard_api.derivar_usuario_endpoint(tel, FakeRequestConClave({"motivo": "reclamo"}))
+        r2 = await dashboard_api.derivar_usuario_endpoint(tel, FakeRequestConClave({"motivo": "otro"}))
+        await _esperar_tareas(previas)
+    assert r2["nueva"] is False
+    assert lead.call_count == 1
+
+
+async def test_derivar_manual_motivo_invalido_da_400():
+    import pytest
+    from fastapi import HTTPException
+    with patch("auth.BRIDGE_API_KEY", "clave-secreta"):
+        with pytest.raises(HTTPException) as exc:
+            await dashboard_api.derivar_usuario_endpoint(_tel(), FakeRequestConClave({"motivo": "cualquiera"}))
+    assert exc.value.status_code == 400
+
+
+async def test_derivar_manual_sin_clave_da_401():
+    import pytest
+    from fastapi import HTTPException
+    with patch("auth.BRIDGE_API_KEY", "clave-secreta"):
+        with pytest.raises(HTTPException) as exc:
+            await dashboard_api.derivar_usuario_endpoint(
+                _tel(), FakeRequestConClave({"motivo": "otro"}, clave="mala"))
+    assert exc.value.status_code == 401

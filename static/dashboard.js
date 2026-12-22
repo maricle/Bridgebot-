@@ -57,7 +57,55 @@ function renderClienteInfo(c, userId, pausado) {
       <button class="btn-toggle-pausa ${pausado ? 'pausado' : 'activo'}" id="btn-pausa" onclick="togglePausa()">
         ${pausado ? '▶ Reanudar bot' : '⏸ Pausar bot'}
       </button>
+      <button class="btn-derivar" id="btn-derivar" onclick="abrirDerivar()">↪ Derivar</button>
+    </div>
+    <div class="derivar-form" id="derivar-form" style="display:none">
+      <select id="derivar-motivo"></select>
+      <input type="text" id="derivar-nota" maxlength="1000" placeholder="Nota para el equipo (opcional)">
+      <button class="btn-derivar-ok" onclick="confirmarDerivar()">Derivar</button>
+      <button class="btn-derivar-cancelar" onclick="cerrarDerivar()">Cancelar</button>
+      <span class="derivar-estado" id="derivar-estado"></span>
     </div>`;
+}
+let _motivosDerivacion = null;
+async function abrirDerivar() {
+  const form = document.getElementById('derivar-form');
+  const sel = document.getElementById('derivar-motivo');
+  if (!form || !sel) return;
+  try {
+    if (!_motivosDerivacion) {
+      const res = await fetch('/derivaciones?estado=resuelta');
+      _motivosDerivacion = (await res.json()).motivos || {};
+    }
+  } catch (e) { _motivosDerivacion = { otro: 'Otro' }; }
+  sel.innerHTML = Object.entries(_motivosDerivacion)
+    .map(([k, v]) => `<option value="${escHtml(k)}">${escHtml(v)}</option>`).join('');
+  document.getElementById('derivar-estado').textContent = '';
+  form.style.display = 'flex';
+}
+function cerrarDerivar() {
+  const form = document.getElementById('derivar-form');
+  if (form) form.style.display = 'none';
+}
+async function confirmarDerivar() {
+  if (!_currentUserId) return;
+  const estado = document.getElementById('derivar-estado');
+  const motivo = document.getElementById('derivar-motivo').value;
+  const nota = document.getElementById('derivar-nota').value.trim();
+  estado.textContent = 'Derivando...';
+  try {
+    const d = await _postConfig(`/usuario/${encodeURIComponent(_currentUserId)}/derivar`, { motivo, nota });
+    estado.textContent = d.nueva
+      ? '✓ Derivado. Se crea el lead en Odoo y se avisa al equipo (al cliente no se le manda nada).'
+      : 'Ya tenía una derivación abierta: quedó pausado, no se creó otra.';
+    _currentPausado = true;
+    const btn = document.getElementById('btn-pausa');
+    if (btn) { btn.className = 'btn-toggle-pausa pausado'; btn.textContent = '▶ Reanudar bot'; }
+    if (typeof actualizarBadgeDerivados === 'function') actualizarBadgeDerivados();
+    setTimeout(cerrarDerivar, 3500);
+  } catch (e) {
+    estado.textContent = 'No se pudo derivar: ' + e.message;
+  }
 }
 function mostrarConversacion(d) {
   _currentUserId = d.user_id;

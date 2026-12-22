@@ -244,7 +244,8 @@ def _extraer_derivacion(respuesta: str) -> tuple[str, str | None]:
 
 
 async def _completar_derivacion(derivacion_id: int, user_id: str, canonical_id: str,
-                                canal: str, motivo: str, historial: list):
+                                canal: str, motivo: str, historial: list,
+                                nota: str = "", manual: bool = False):
     """En segundo plano: resumen para el operador + lead en Odoo con la
     transcripción y los archivos. El chat ya quedó pausado al crear la derivación."""
     try:
@@ -263,7 +264,10 @@ async def _completar_derivacion(derivacion_id: int, user_id: str, canonical_id: 
         partner_odoo = int(odoo_match["odoo_id"]) if odoo_match and odoo_match.get("odoo_id") else None
 
         from odoo_crm import crear_lead
-        descripcion = f"Derivado a operador — {MOTIVOS_DERIVACION[motivo]}.\n{resumen}".strip()
+        origen = "Derivado manualmente desde el panel" if manual else "Derivado a operador"
+        nota = (nota or "").strip()
+        linea_nota = f"\nNota del operador: {nota}" if nota else ""
+        descripcion = f"{origen} — {MOTIVOS_DERIVACION[motivo]}.{linea_nota}\n{resumen}".strip()
         odoo_id = await crear_lead(
             datos.get("nombre") or "", telefono, descripcion, canal, user_id,
             historial=historial, archivos=await obtener_archivos(canonical_id),
@@ -275,8 +279,9 @@ async def _completar_derivacion(derivacion_id: int, user_id: str, canonical_id: 
             cliente = datos.get("nombre") or "Cliente sin nombre"
             await avisar_derivacion(
                 odoo_id,
-                f"Derivado por el bot: {MOTIVOS_DERIVACION[motivo]} — {cliente}",
-                f"{resumen}\nTeléfono: {telefono or 'no informado'} · Canal: {canal}",
+                f"{'Derivado manualmente' if manual else 'Derivado por el bot'}: "
+                f"{MOTIVOS_DERIVACION[motivo]} — {cliente}",
+                f"{resumen}{linea_nota}\nTeléfono: {telefono or 'no informado'} · Canal: {canal}",
             )
         # Registrar el lead local evita que la extracción automática cree otro
         # para la misma conversación (tiene_lead_activo).

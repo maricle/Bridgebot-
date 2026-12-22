@@ -450,6 +450,35 @@ async def reanudar_usuario_endpoint(user_id: str):
     return {"ok": True, "mensaje": f"Bot reanudado para {user_id}"}
 
 
+@router.post("/usuario/{user_id}/derivar")
+async def derivar_usuario_endpoint(user_id: str, request: Request):
+    """Derivación manual desde el panel: mismo efecto que cuando deriva el bot
+    (pausa, aparece en Derivados, lead en Odoo con la transcripción y aviso a los
+    usuarios configurados), pero sin mandarle ningún mensaje al cliente."""
+    await verificar_api_key(request)
+    import asyncio
+    from ai import _completar_derivacion
+    from db import crear_derivacion, obtener_historial
+
+    body = await request.json()
+    motivo = (body.get("motivo") or "").strip()
+    nota = (body.get("nota") or "").strip()[:1000]
+    if motivo not in config.MOTIVOS_DERIVACION:
+        raise HTTPException(status_code=400, detail="motivo inválido")
+
+    canonical = await obtener_canonical_id(user_id)
+    datos = await obtener_datos_cliente(canonical)
+    canal = (datos or {}).get("canal") or "whatsapp"
+    derivacion_id, nueva = await crear_derivacion(canonical, canal, motivo)
+    if nueva:
+        historial = await obtener_historial(canonical, limite=40)
+        asyncio.create_task(_completar_derivacion(
+            derivacion_id, user_id, canonical, canal, motivo, historial,
+            nota=nota, manual=True,
+        ))
+    return {"ok": True, "derivacion_id": derivacion_id, "nueva": nueva}
+
+
 # ─── DERIVACIONES A OPERADOR ───────────────────────────────────────────────────
 
 @router.get("/derivaciones")
