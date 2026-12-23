@@ -272,7 +272,7 @@ async def webhook_trabajo_listo(request: Request):
     await verificar_api_key(request)
     payload = await request.json()
     log.info("Odoo webhook trabajo-listo payload: %s", payload)
-    repetido, clave = await _ya_avisado(payload, "trabajo_listo")
+    repetido, clave = await _ya_avisado(payload, "texto:trabajo_listo")
     if repetido:
         return {"ok": True, "repetido": True}
 
@@ -309,7 +309,7 @@ async def _procesar_trabajo_listo_sucursal(
     await verificar_api_key(request)
     payload = await request.json()
     log.info("Odoo webhook trabajo-listo (%s) payload: %s", nombre_plantilla, payload)
-    repetido, clave = await _ya_avisado(payload, nombre_plantilla)
+    repetido, clave = await _ya_avisado(payload, f"plantilla:{nombre_plantilla}")
     if repetido:
         return {"ok": True, "repetido": True}
 
