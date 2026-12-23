@@ -334,3 +334,19 @@ async def test_trabajo_listo_que_fallo_se_puede_reintentar():
     assert r1["ok"] is False
     assert r2["ok"] is True and "repetido" not in r2
     assert mock_plantilla.call_count == 2
+
+
+async def test_trabajo_listo_deja_una_sola_nota_en_la_orden():
+    """Antes quedaban dos notas iguales en el chatter: la copia del mensaje
+    ("WhatsApp <- [Odoo] ...") y la constancia ("✅ WhatsApp enviado ...")."""
+    tarea = _tarea_unica()
+    orden_fake = {"id": 40, "name": "2026-77777", "x_studio_saldo": 0}
+    with patch("odoo_crm.buscar_orden_por_id", new=AsyncMock(return_value=orden_fake)), \
+         patch("whatsapp.enviar_plantilla", new=AsyncMock(return_value=True)), \
+         patch("odoo_crm.registrar_nota_orden", new=AsyncMock(return_value=True)) as nota, \
+         patch("odoo_crm.registrar_mensaje_historial", new=AsyncMock()) as espejo:
+        await webhooks_odoo.webhook_trabajo_listo_oficina(FakeRequest(_payload_tarea(tarea)))
+
+    espejo.assert_not_called()
+    assert nota.call_count == 1
+    assert nota.call_args.args[1].startswith("✅ WhatsApp enviado al cliente")

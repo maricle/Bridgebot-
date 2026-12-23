@@ -166,7 +166,10 @@ async def _notificar_orden(
 
     if enviado:
         canonical = await obtener_canonical_id_wa(telefono)
-        await guardar_mensaje(canonical, "assistant", f"[Odoo] {mensaje}")
+        # Con orden, la constancia ya queda en su chatter con nota_exito: reflejar
+        # además el mensaje duplicaba la nota ("WhatsApp <- [Odoo] ..." + "✅ ...").
+        await guardar_mensaje(canonical, "assistant", f"[Odoo] {mensaje}",
+                              notificar_odoo=not order_id)
         log.info("Odoo → WA enviado a %s", telefono)
         if order_id:
             await odoo_crm.registrar_nota_orden(order_id, nota_exito)
