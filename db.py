@@ -24,6 +24,10 @@ _CREATE_TABLES = [
         message_id   TEXT PRIMARY KEY,
         procesado_en TIMESTAMPTZ DEFAULT now()
     )""",
+    """CREATE TABLE IF NOT EXISTS avisos_enviados (
+        clave     TEXT PRIMARY KEY,
+        creado_en TIMESTAMPTZ DEFAULT now()
+    )""",
     """CREATE TABLE IF NOT EXISTS archivos (
         id          SERIAL PRIMARY KEY,
         ig_user_id  TEXT NOT NULL,
@@ -928,3 +932,24 @@ async def resolver_derivaciones_abiertas(user_id: str):
            WHERE ig_user_id = ? AND estado IN ('pendiente', 'en_atencion')""",
         (canonical,),
     )
+
+
+async def reservar_aviso(clave: str, horas: int = 24) -> bool:
+    """Reserva un aviso saliente para no mandarlo dos veces. True si se puede
+    enviar; False si el mismo aviso ya salió en las últimas `horas`.
+    Odoo puede disparar el mismo webhook más de una vez (por ejemplo al
+    destildar y volver a tildar "Listo"), y el cliente recibía el mensaje doble."""
+    await _run(
+        "DELETE FROM avisos_enviados WHERE clave = ? AND creado_en < now() - make_interval(hours => ?)",
+        (clave, horas),
+    )
+    filas = await _query(
+        "INSERT INTO avisos_enviados (clave) VALUES (?) ON CONFLICT (clave) DO NOTHING RETURNING clave",
+        (clave,),
+    )
+    return bool(filas)
+
+
+async def liberar_aviso(clave: str):
+    """Si el envío falló, libera la reserva para que un reintento sí salga."""
+    await _run("DELETE FROM avisos_enviados WHERE clave = ?", (clave,))

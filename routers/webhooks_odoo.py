@@ -11,7 +11,7 @@ import whatsapp
 from auth import verificar_api_key
 from config import (WA_MSG_ORDEN_CONFIRMADA, WA_MSG_TRABAJO_LISTO,
                     WA_PLANTILLA_TRABAJO_LISTO_OFICINA, WA_PLANTILLA_TRABAJO_LISTO_TALLER)
-from db import (actualizar_ultima_orden, buscar_cliente_odoo_por_id,
+from db import (actualizar_ultima_orden, liberar_aviso, reservar_aviso, buscar_cliente_odoo_por_id,
                 guardar_mensaje, obtener_canonical_id_wa)
 from utils import solo_digitos
 
@@ -249,12 +249,29 @@ async def webhook_orden_confirmada(request: Request):
     return {"ok": enviado, "telefono": telefono, "orden": nro_orden}
 
 
+def _clave_aviso_tarea(payload: dict, tipo: str) -> str:
+    """Clave para no repetir el mismo aviso de una tarea (vacía si Odoo no manda el id)."""
+    tarea_id = payload.get("_id") or payload.get("id")
+    return f"{tipo}:{tarea_id}" if tarea_id else ""
+
+
+async def _ya_avisado(payload: dict, tipo: str) -> tuple[bool, str]:
+    clave = _clave_aviso_tarea(payload, tipo)
+    if clave and not await reservar_aviso(clave):
+        log.warning("Aviso %s repetido por Odoo — no se reenvía al cliente", clave)
+        return True, clave
+    return False, clave
+
+
 @router.post("/odoo/webhook/trabajo-listo")
 async def webhook_trabajo_listo(request: Request):
     """Dispara cuando la tarea asociada a la orden pasa a estado 'listo'."""
     await verificar_api_key(request)
     payload = await request.json()
     log.info("Odoo webhook trabajo-listo payload: %s", payload)
+    repetido, clave = await _ya_avisado(payload, "trabajo_listo")
+    if repetido:
+        return {"ok": True, "repetido": True}
 
     # La tarea puede traer el nro de orden en sale_order_id.name o nro_orden
     sale_order = payload.get("sale_order_id")
@@ -276,6 +293,8 @@ async def webhook_trabajo_listo(request: Request):
         nota_exito="✅ Cliente notificado: trabajo listo",
         nro_orden=nro_orden if nro_orden != "—" else "",
     )
+    if not enviado and clave:
+        await liberar_aviso(clave)
     return {"ok": enviado, "telefono": telefono, "orden": nro_orden}
 
 
@@ -287,6 +306,9 @@ async def _procesar_trabajo_listo_sucursal(
     await verificar_api_key(request)
     payload = await request.json()
     log.info("Odoo webhook trabajo-listo (%s) payload: %s", nombre_plantilla, payload)
+    repetido, clave = await _ya_avisado(payload, nombre_plantilla)
+    if repetido:
+        return {"ok": True, "repetido": True}
 
     sale_order = payload.get("sale_order_id")
     nro_orden = (
@@ -323,6 +345,8 @@ async def _procesar_trabajo_listo_sucursal(
         plantilla=(nombre_plantilla, idioma, [nombre_corto, nro_orden, monto_numero, moneda_simbolo]),
         nro_orden=nro_orden if nro_orden != "—" else "",
     )
+    if not enviado and clave:
+        await liberar_aviso(clave)
     return {"ok": enviado, "telefono": telefono, "orden": nro_orden}
 
 

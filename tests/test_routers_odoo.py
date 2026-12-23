@@ -288,3 +288,49 @@ async def test_ultima_orden_guardada_sin_9_se_encuentra_desde_id_con_9():
     await db.actualizar_ultima_orden("54" + sufijo, 777, "2026-00777")
     assert await db.obtener_ultima_orden("549" + sufijo) == 777
     assert await db.obtener_ultima_orden_nro("549" + sufijo) == "2026-00777"
+
+
+# ─── trabajo-listo repetido por Odoo ───────────────────────────────────────────
+# La automatización de Odoo se dispara cada vez que se toca el tilde "Listo":
+# destildar y volver a tildar mandaba el aviso dos veces al cliente.
+
+def _payload_tarea(tarea_id: int) -> dict:
+    return {
+        "_id": tarea_id, "id": tarea_id, "_model": "project.task",
+        "sale_order_id": {"id": 40, "name": "2026-77777"},
+        "partner_id": {"id": 7, "display_name": "Juan Repetido", "phone": "5493794000007"},
+    }
+
+
+def _tarea_unica() -> int:
+    return int(str(uuid.uuid4().int)[:8])
+
+
+async def test_trabajo_listo_repetido_para_la_misma_tarea_se_manda_una_sola_vez():
+    tarea = _tarea_unica()
+    orden_fake = {"id": 40, "name": "2026-77777", "x_studio_saldo": 0}
+    with patch("odoo_crm.buscar_orden_por_id", new=AsyncMock(return_value=orden_fake)), \
+         patch("whatsapp.enviar_plantilla", new=AsyncMock(return_value=True)) as mock_plantilla, \
+         patch("odoo_crm.registrar_nota_orden", new=AsyncMock(return_value=True)):
+        r1 = await webhooks_odoo.webhook_trabajo_listo_oficina(FakeRequest(_payload_tarea(tarea)))
+        r2 = await webhooks_odoo.webhook_trabajo_listo_oficina(FakeRequest(_payload_tarea(tarea)))
+        r3 = await webhooks_odoo.webhook_trabajo_listo_oficina(FakeRequest(_payload_tarea(tarea + 1)))
+
+    assert r1["ok"] is True and "repetido" not in r1
+    assert r2 == {"ok": True, "repetido": True}
+    assert r3["ok"] is True and "repetido" not in r3
+    assert mock_plantilla.call_count == 2  # una por tarea, no por disparo
+
+
+async def test_trabajo_listo_que_fallo_se_puede_reintentar():
+    tarea = _tarea_unica()
+    orden_fake = {"id": 40, "name": "2026-77777", "x_studio_saldo": 0}
+    with patch("odoo_crm.buscar_orden_por_id", new=AsyncMock(return_value=orden_fake)), \
+         patch("whatsapp.enviar_plantilla", new=AsyncMock(side_effect=[False, True])) as mock_plantilla, \
+         patch("odoo_crm.registrar_nota_orden", new=AsyncMock(return_value=True)):
+        r1 = await webhooks_odoo.webhook_trabajo_listo_taller(FakeRequest(_payload_tarea(tarea)))
+        r2 = await webhooks_odoo.webhook_trabajo_listo_taller(FakeRequest(_payload_tarea(tarea)))
+
+    assert r1["ok"] is False
+    assert r2["ok"] is True and "repetido" not in r2
+    assert mock_plantilla.call_count == 2
