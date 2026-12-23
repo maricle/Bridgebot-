@@ -174,3 +174,19 @@ async def test_secreto_de_webhook_invalido_se_ignora():
 
     assert resultado == {"ok": True}
     assert mock_envio.called is False
+
+
+async def test_set_webhook_sin_api_key_da_401():
+    import pytest
+    from unittest.mock import patch
+    from fastapi import HTTPException
+    from routers import webhooks_telegram
+
+    class _Req:
+        headers = {}
+        query_params = {}
+
+    with patch("auth.BRIDGE_API_KEY", "clave-secreta"):
+        with pytest.raises(HTTPException) as exc:
+            await webhooks_telegram.telegram_set_webhook("https://otro-servidor.example/hook", _Req())
+    assert exc.value.status_code == 401

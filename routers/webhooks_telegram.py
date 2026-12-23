@@ -21,6 +21,7 @@ from fastapi import APIRouter, Request
 import db
 import odoo_crm
 import telegram_bot
+from auth import verificar_api_key
 from config import TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET
 
 log = logging.getLogger(__name__)
@@ -135,10 +136,12 @@ async def _procesar_tarea(chat_id: str, descripcion: str):
 
 
 @router.get("/telegram/set-webhook")
-async def telegram_set_webhook(url: str):
+async def telegram_set_webhook(url: str, request: Request):
     """Registra `url` (ej. https://tu-app.railway.app/webhook/telegram) como
     webhook del bot — se llama una sola vez al configurar el bot o si cambia
-    el dominio de deploy."""
+    el dominio de deploy. Pide la API key: sin ella cualquiera podía desviar los
+    mensajes del bot a otro servidor."""
+    await verificar_api_key(request)
     if not TELEGRAM_BOT_TOKEN:
         return {"ok": False, "error": "TELEGRAM_BOT_TOKEN no configurado"}
     params = {"url": url}
