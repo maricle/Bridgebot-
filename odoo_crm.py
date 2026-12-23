@@ -164,6 +164,10 @@ async def _adjuntar_archivo(client: httpx.AsyncClient, uid: int, lead_id: int,
         log.error("Error adjuntando archivo al lead %s: %s", lead_id, e)
 
 
+_PAGINA_TAREAS = 1000
+_MAX_TAREAS = 50000  # techo de seguridad
+
+
 async def sincronizar_tareas() -> list[dict]:
     """
     Trae project.task de Odoo desde el 2026-01-01 con órdenes confirmadas.
@@ -176,12 +180,20 @@ async def sincronizar_tareas() -> list[dict]:
     try:
         async with _sesion() as (client, uid):
             # Paso 1a: tareas con orden de venta desde 2026 (sin filtrar por estado aún)
-            tasks_raw = await _execute_kw(
-                client, uid, "project.task", "search_read",
-                [[["sale_order_id", "!=", False],
-                  ["create_date", ">=", "2026-01-01"]]],
-                {"fields": ["id", "name", "stage_id", "sale_order_id"], "limit": 1000},
-            )
+            # Paginado: con un solo search_read de limit 1000 quedaban afuera las
+            # tareas más allá de las primeras 1000 y el bot no encontraba esos pedidos.
+            tasks_raw = []
+            while True:
+                pagina = await _execute_kw(
+                    client, uid, "project.task", "search_read",
+                    [[["sale_order_id", "!=", False],
+                      ["create_date", ">=", "2026-01-01"]]],
+                    {"fields": ["id", "name", "stage_id", "sale_order_id"],
+                     "order": "id desc", "limit": _PAGINA_TAREAS, "offset": len(tasks_raw)},
+                ) or []
+                tasks_raw.extend(pagina)
+                if len(pagina) < _PAGINA_TAREAS or len(tasks_raw) >= _MAX_TAREAS:
+                    break
             if not tasks_raw:
                 log.info("sincronizar_tareas: sin tareas en Odoo desde 2026-01-01")
                 return []

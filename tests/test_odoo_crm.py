@@ -205,3 +205,39 @@ async def test_notificar_comprobante_pago_tambien_va_a_la_orden_activa():
     assert mock_nota.called is True
     assert mock_nota_orden.called is True
     assert mock_nota_orden.call_args.args[0] == 5678
+
+
+# ─── sincronizar_tareas: paginado ─────────────────────────────────────────────
+
+class _SesionTareas:
+    async def __aenter__(self):
+        return None, 1
+
+    async def __aexit__(self, *a):
+        return False
+
+
+async def test_sincronizar_tareas_trae_mas_de_1000_paginando():
+    """Antes había un limit 1000 fijo: con más tareas, los pedidos que quedaban
+    afuera no los encontraba el bot."""
+    todas = [{"id": i, "name": f"2026-{i:05d} - CLIENTE", "stage_id": [9, "Listo Oficina"],
+              "sale_order_id": [100000 + i, f"S{i}"]} for i in range(2500, 0, -1)]
+    pedidos = []
+
+    async def _kw(client, uid, modelo, metodo, args, kwargs=None):
+        kwargs = kwargs or {}
+        if modelo == "project.task":
+            pedidos.append(kwargs["offset"])
+            return todas[kwargs["offset"]:kwargs["offset"] + kwargs["limit"]]
+        if modelo == "sale.order":
+            return [{"id": i, "partner_id": [7, "Ana"], "state": "sale"} for i in args[0][0][2]]
+        if modelo == "res.partner":
+            return [{"id": 7, "name": "Ana", "phone": "+54 9 370 4000000", "vat": ""}]
+        return []
+
+    with patch("odoo_crm._execute_kw", new=_kw), patch("odoo_crm._sesion", new=lambda: _SesionTareas()):
+        tareas = await odoo_crm.sincronizar_tareas()
+
+    assert len(tareas) == 2500
+    assert pedidos == [0, 1000, 2000]
+    assert {t["nro_orden"] for t in tareas} >= {"00001", "02500"}
